@@ -635,8 +635,14 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; colo
 
 .rest-main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 16px 0 30px; }
 .rest-clock { font-family: var(--display); font-weight: 800; font-size: clamp(110px, 36vw, 200px); line-height: .9; color: var(--walk); font-variant-numeric: tabular-nums; margin: 6px 0 12px; }
-.rest-next { color: var(--ink-2); margin-bottom: 20px; }
+.rest-next { color: var(--ink-2); margin-bottom: 14px; }
 .rest-next b { color: var(--ink); }
+.rest-use { margin-bottom: 22px; }
+.rest-use b { display: block; font-family: var(--display); font-weight: 900; font-size: clamp(40px, 12vw, 64px); line-height: 1; letter-spacing: .01em; color: var(--ink); margin-top: 4px; }
+.rest-use i { font-style: normal; font-size: .55em; vertical-align: middle; }
+.rest-use .up { color: var(--green); }
+.rest-use .dn { color: var(--amber); }
+.rest-use small { display: block; color: var(--ink-2); font-size: 16px; margin-top: 4px; }
 .rest-main .row .btn { min-width: 130px; min-height: 54px; }
 
 .rir { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 14px 0 12px; }

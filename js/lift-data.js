@@ -189,8 +189,8 @@ export const EX = {
   },
   cablecurl: {
     name: 'Cable curl', fig: 'hammercurl', reps: [10, 15], alts: ['hammercurl'],
-    cue: 'Elbows at your sides. Curl up, lower slowly.',
-    why: 'Biceps, forearms and grip.',
+    cue: 'Straight bar or two handles on a low cable, palms up, elbows pinned at your sides. Curl up, squeeze, lower slowly. No swinging.',
+    why: 'Palms up works the biceps themselves, the part that shows. Hammer curls on day C work the forearm side, so between them your whole upper arm gets hit.',
   },
   sapushdown: {
     name: 'Single-arm cable pushdown', fig: 'pushdown', reps: [10, 15], perSide: true, alts: ['pushdown'],
@@ -223,14 +223,18 @@ export const EX = {
 // Nov 30, your picks: back extension on day A (glute bridge if your back
 // complains), one-arm dumbbell row and Bulgarian split squat on day C, triceps
 // before biceps. The Romanian deadlift is only a swap for the leg curl.
+// Nov 30, later: legs first, then back, then chest and shoulders, while you're
+// fresh. Whatever comes first in a workout gains strength fastest, and your
+// legs and back are behind your chest. Arms twice a week: day B gets triceps
+// and a cable curl too (optional, like day C).
 // same = stays on the machine from the exercise before.
 export const DAYS = {
   A: {
     stretch: 'doorchest',
     list: [
-      { ex: 'chestpress', sets: 3 },
-      { ex: 'csrow', sets: 3 },
       { ex: 'legpress', sets: 3 },
+      { ex: 'csrow', sets: 3 },
+      { ex: 'chestpress', sets: 3 },
       { ex: 'backext', sets: 2 },
       { ex: 'latraise', sets: 2 },
     ],
@@ -238,19 +242,21 @@ export const DAYS = {
   B: {
     stretch: 'latstretch',
     list: [
-      { ex: 'shoulderpress', sets: 3 },
-      { ex: 'pulldown', sets: 3 },
       { ex: 'legcurl', sets: 3 },
+      { ex: 'pulldown', sets: 3 },
+      { ex: 'shoulderpress', sets: 3 },
       { ex: 'facepull', sets: 2 },
       { ex: 'suitcase', sets: 2 },
+      { ex: 'pushdown', sets: 2, optional: true },
+      { ex: 'cablecurl', sets: 2, optional: true },
     ],
   },
   C: {
     stretch: 'hamstrap',
     list: [
-      { ex: 'assistdip', sets: 3 },
-      { ex: 'dbrow', sets: 3 },
       { ex: 'bss', sets: 2 },
+      { ex: 'dbrow', sets: 3 },
+      { ex: 'assistdip', sets: 3 },
       { ex: 'hipabd', sets: 2 },
       { ex: 'pushdown', sets: 2, optional: true },
       { ex: 'hammercurl', sets: 2, optional: true },
@@ -265,6 +271,7 @@ export const JUMP_NAME = {
   assistdip: 'Dips', pushup: 'Push-up', cablerow: 'Row', splitsquat: 'Split squat', hipabd: 'Leg push-out',
   seatedcalf: 'Calves', hammercurl: 'Biceps', pushdown: 'Triceps', pecdeck: 'Pec deck',
   dbrow: 'Row', bss: 'Split squat', backext: 'Back ext', glutebridge: 'Bridge', rdl: 'Deadlift', lyingcurl: 'Leg curl',
+  cablecurl: 'Biceps',
 };
 
 // Offered after 6 weeks with no red back days.

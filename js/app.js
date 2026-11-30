@@ -17,7 +17,7 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '21 · Nov 30';
+const APP_VERSION = '22 · Nov 30';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
@@ -1759,6 +1759,25 @@ function startRest(sec) {
 
 function restLeft() { return (restT.end - Date.now()) * TIME_SCALE; }
 
+// Nov 30: the weight for the next set, big, so you can set up the machine
+// while you rest. The tip from your last set, or today's target for a new one.
+function restUseHTML(ex, b) {
+  const e = EX[ex], t = ls.targets[ex] || {};
+  const [lo, hi] = e.reps;
+  const range = e.kind === 'carry' ? `${b.sets} trips each hand` : `${lo}–${hi} reps${e.perSide ? ' each side' : ''}`;
+  if (e.kind === 'reps') return `<div class="rest-use"><span class="eyebrow">Do</span><b>${range}</b></div>`;
+  const w = setDefaults(ex).w;
+  if (w === null || w === undefined) {
+    return t.setup ? '<div class="rest-use"><span class="eyebrow">First time</span><small>Pick a weight you could lift about 12 times.</small></div>' : '';
+  }
+  const up = ' <i class="up">↑</i>', dn = ' <i class="dn">↓</i>';
+  const arrow = doneOf(ex)
+    ? { left4: up, top: up, empty: dn, low: dn }[ls.tips?.[ex]?.why] || ''
+    : { up, best: up, down: dn }[t.change] || '';
+  const wt = w === 0 && !isLevel(ex) && e.dir !== -1 ? 'Bodyweight' : `${fmtW(ex, w)}${e.dir === -1 && !isLevel(ex) ? ' of help' : ''}`;
+  return `<div class="rest-use"><span class="eyebrow">Use</span><b>${wt}${arrow}</b><small>× ${range}</small></div>`;
+}
+
 function restHTML() {
   const { b, item } = curItem();
   const started = doneOf(item.ex) > 0;
@@ -1770,7 +1789,8 @@ function restHTML() {
       <div class="rest-clock" id="restClock">${fmtClock(restLeft())}</div>
       <p class="rest-next">${!started
         ? `Next exercise: <b>${esc(exName(item.ex))}</b> · ${b.sets} sets${b.same ? `<br>${esc(b.same)}` : ''}`
-        : `Next: <b>${esc(exName(item.ex))}</b> · set ${ls.ptr.r + 1} of ${b.sets}${ls.tips?.[item.ex] ? `<br>Try <b>${fmtW(item.ex, ls.tips[item.ex].w)}${EX[item.ex].dir === -1 && !isLevel(item.ex) ? ' of help' : ''}</b>` : ''}`}</p>
+        : `Next: <b>${esc(exName(item.ex))}</b> · set ${ls.ptr.r + 1} of ${b.sets}`}</p>
+      ${restUseHTML(item.ex, b)}
       <div class="row"><button class="btn" data-act="rest-add">+15 s</button><button class="btn primary" data-act="rest-skip">Skip rest</button></div>
     </div>
   </div>`;

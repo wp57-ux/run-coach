@@ -31,12 +31,14 @@ const fresh = (extra = {}) => {
 const exs = plan => plan.blocks.map(b => b.items[0].ex);
 const plan = (s, day, st = {}) => L.buildLift(s, { ...L.liftStatus(s, now), ...st, day }, { day });
 
-// ---- the days (Nov 30) ----
+// ---- the days (Nov 30: legs, then back, then chest) ----
 let s = fresh();
-eq('day A', exs(plan(s, 'A')), ['chestpress', 'csrow', 'legpress', 'backext', 'latraise']);
-eq('day A rests: rows and leg press 90', plan(s, 'A').blocks.map(b => b.rest), [45, 90, 90, 45, 45]);
-eq('day B', exs(plan(s, 'B')), ['shoulderpress', 'pulldown', 'legcurl', 'facepull', 'suitcase']);
-eq('day C: triceps before biceps', exs(plan(s, 'C')), ['assistdip', 'dbrow', 'bss', 'hipabd', 'pushdown', 'hammercurl']);
+eq('day A: legs first', exs(plan(s, 'A')), ['legpress', 'csrow', 'chestpress', 'backext', 'latraise']);
+eq('day A rests: rows and leg press 90', plan(s, 'A').blocks.map(b => b.rest), [90, 90, 45, 45, 45]);
+eq('day B: legs first, arms at the end', exs(plan(s, 'B')), ['legcurl', 'pulldown', 'shoulderpress', 'facepull', 'suitcase', 'pushdown', 'cablecurl']);
+eq('day B arms optional', plan(s, 'B').blocks.map(b => b.optional), [false, false, false, false, false, true, true]);
+eq('trimmed day B drops the arms', exs(L.buildLift(s, { ...L.liftStatus(s, now), day: 'B' }, { day: 'B', trim: true })).length, 5);
+eq('day C: legs first, triceps before biceps', exs(plan(s, 'C')), ['bss', 'dbrow', 'assistdip', 'hipabd', 'pushdown', 'hammercurl']);
 eq('day C extras optional', plan(s, 'C').blocks.map(b => b.optional), [false, false, false, false, true, true]);
 eq('Bulgarian split squat rests 90', plan(s, 'C').blocks.find(b => b.items[0].ex === 'bss').rest, 90);
 eq('no calf exercise on any day', ['A', 'B', 'C'].some(d => exs(plan(s, d)).some(x => L.CALVES.has(x))), false);
@@ -51,13 +53,14 @@ eq('back extension swaps to the glute bridge and back', [LD.EX.backext.alts, LD.
 eq('Bulgarian split squat swaps back to the split squat', LD.EX.bss.alts, ['splitsquat']);
 eq('cable row and chest-supported row can swap to the dumbbell row', [LD.EX.cablerow.alts.includes('dbrow'), LD.EX.csrow.alts.includes('dbrow')], [true, true]);
 eq('a remembered swap is used', exs(plan(fresh({ swaps: { dbrow: 'csrow' } }), 'C'))[1], 'csrow');
+eq('every exercise on a day has a short name', [...new Set(Object.values(LD.DAYS).flatMap(d => d.list.map(t => t.ex)))].filter(x => !LD.JUMP_NAME[x]), []);
 eq('every exercise has a drawing', Object.entries(LD.EX).filter(([, e]) => !FIGURES[e.fig]).map(([id]) => id), []);
 eq('every alternate exists', Object.entries(LD.EX).flatMap(([id, e]) => e.alts.filter(a => !LD.EX[a]).map(a => `${id}->${a}`)), []);
 
 // ---- sore back ----
 const red = { reset: true, backColor: 'red' };
-eq('red back day A: back extension out, leg extension in', exs(plan(s, 'A', red)), ['chestpress', 'csrow', 'legext', 'latraise']);
-eq('red back day C: machine row and leg extension', exs(plan(s, 'C', red)), ['assistdip', 'csrow', 'legext', 'hipabd', 'pushdown', 'hammercurl']);
+eq('red back day A: back extension out, leg extension in', exs(plan(s, 'A', red)), ['legext', 'csrow', 'chestpress', 'latraise']);
+eq('red back day C: machine row and leg extension', exs(plan(s, 'C', red)), ['legext', 'csrow', 'assistdip', 'hipabd', 'pushdown', 'hammercurl']);
 
 // ---- side plank: 3 extra holds on the weak side ----
 const holdsOn = (steps, side) => steps.filter(x => x.ex === 'sideplank' && x.side === side && x.kind === 'hold').length;
@@ -70,7 +73,7 @@ eq('left side picked as weak from the test', L.weakSide(s), 'left');
 
 // ---- time ----
 const mins = d => L.liftMinutes(plan(s, d));
-console.log('lift minutes A/B/C:', ['A', 'B', 'C'].map(mins).join(' / '), '| C with extras:', L.liftMinutes(plan(s, 'C'), { optional: true }));
+console.log('lift minutes A/B/C:', ['A', 'B', 'C'].map(mins).join(' / '), '| B and C with extras:', ['B', 'C'].map(d => L.liftMinutes(plan(s, d), { optional: true })).join(' / '));
 
 // ---- add-sets links know the new exercise ----
 const code = Buffer.from(JSON.stringify({ d: 'C', s: [['dbrow', 40, 10, 2]] })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
