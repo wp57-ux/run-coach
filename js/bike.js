@@ -139,8 +139,12 @@ export const bikeStage = (n, m = 'bike') => {
 // 5 steady minutes after the warm-up to find it. A machine with a time limit
 // (the elliptical: 21 min) drops intervals from the end until it fits, and
 // never ends on an easy minute right before the cool-down.
-export function bikeSegments(n, m = 'bike', { setup = false } = {}) {
-  const { clips, warm, cool, maxMin } = MACHINES[m];
+// Nov 30: after a lift you're already warm, so the warm-up is 2 minutes.
+export const AFTER_LIFT_WARM = 2;
+
+export function bikeSegments(n, m = 'bike', { setup = false, afterLift = false } = {}) {
+  const { clips, cool, maxMin } = MACHINES[m];
+  const warm = afterLift ? AFTER_LIFT_WARM : MACHINES[m].warm;
   const main = [];
   if (setup && !bikeStage(n, m).main.some(([z]) => z === S)) main.push({ type: S, zone: S, clip: S, sec: SETUP_MIN * 60 });
   for (const [zone, min] of bikeStage(n, m).main) main.push({ type: zone, zone, clip: zone === E ? clips.easy : zone, sec: min * 60 });

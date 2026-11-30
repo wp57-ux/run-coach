@@ -84,6 +84,9 @@ const m = 'elliptical';
 eq('elliptical never over 21 min (setup too)', B.ELLIPTICAL_STAGES.every(x => [false, true].every(setup => B.bikeTotals(B.bikeSegments(x.n, m, { setup })).totalSec <= 21 * 60)), true);
 eq('elliptical hard 115%, easy 60%', [B.zoneTarget('hard', 150, 'watts', m), B.zoneTarget('easy', 150, 'watts', m)], [175, 90]);
 eq('bike hard stays 135%', B.zoneTarget('hard', 160, 'watts', 'bike'), 215);
+const segs4 = o => B.bikeSegments(4, m, o);
+eq('after a lift: 2 min warm-up, same intervals', [segs4({ afterLift: true })[0].sec / 60, segs4({ afterLift: true }).length], [2, segs4({}).length]);
+eq('elliptical after a lift is 2 min shorter at every stage', B.ELLIPTICAL_STAGES.map(x => (B.bikeTotals(B.bikeSegments(x.n, m)).totalSec - B.bikeTotals(B.bikeSegments(x.n, m, { afterLift: true })).totalSec) / 60), B.ELLIPTICAL_STAGES.map(() => 2));
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

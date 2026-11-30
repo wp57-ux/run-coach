@@ -525,6 +525,8 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; colo
 .lift-only { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
 .lift-only .btn { flex: none; }
 .lift-only small { font-size: 12px; color: var(--ink-3); line-height: 1.35; }
+.lift-only.two { flex-wrap: wrap; }
+.lift-only.two small { flex: 1 0 100%; }
 .start.lift-go { justify-content: space-between; }
 .after-run { margin-top: 10px; }
 .after-run .btn { flex: 1; min-height: 52px; }

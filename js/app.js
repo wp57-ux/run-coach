@@ -17,7 +17,7 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '22 · Nov 30';
+const APP_VERSION = '23 · Nov 30';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
@@ -194,7 +194,7 @@ const machOf = s => Bike.MACHINES[s?.machine] || Bike.MACHINES.bike;
 const nounOf = s => (s?.mode === 'bike' ? machOf(s).noun : 'run');
 
 // Everything Today and the workout need about the next run or ride.
-function cardioCtx(now = Date.now()) {
+function cardioCtx(now = Date.now(), { afterLift = false } = {}) {
   if (!isBike()) {
     const prog = progression(state, now);
     const segs = buildSegments(prog.stage, state.treadmill, units());
@@ -206,14 +206,14 @@ function cardioCtx(now = Date.now()) {
   const m = mach();
   const unit = bunit();
   const setup = unit !== 'feel' && !prog.power;
-  const segs = Bike.bikeSegments(prog.stage, m.key, { setup });
+  const segs = Bike.bikeSegments(prog.stage, m.key, { setup, afterLift });
   const t = Bike.bikeTotals(segs);
   const power = unit !== 'feel' ? prog.power : null;
   return {
     bike: true, noun: m.noun, prog, info: Bike.bikeStage(prog.stage, m.key), segs, power, unit,
     totalMin: Math.round(t.totalSec / 60), workSec: t.workSec,
     kcal: Bike.bikeKcal(Bike.planSecByType(segs), unit === 'watts' ? power : null, state.profile.weight, units(), m.key),
-    rest: Bike.bikeRest(prog, now), setup,
+    rest: Bike.bikeRest(prog, now), setup, afterLift,
   };
 }
 
@@ -378,11 +378,12 @@ function render() {
 
 function todayHTML() {
   const now = Date.now();
-  const c = cardioCtx(now);
+  const lst = liftCtx(now);
+  const first = liftFirst(lst);
+  const c = cardioCtx(now, { afterLift: first || (isBike() && lst.liftedToday) });
   const { prog, rest } = c;
   const pending = state.sessions.find(needsMorning);
   const active = store.loadActive();
-  const lst = liftCtx(now);
   const lpending = state.lifts.find(s => Lift.liftNeedsMorning(s) && daysBetween(s.at, now) >= 1);
   const cards = [];
   let block = '';
@@ -439,7 +440,7 @@ function todayHTML() {
     ${safeHTML(() => liftCardHTML(lst, block))}
     <div class="startbar">
       ${block ? `<p class="blocked">${block}</p>` : ''}
-      <button class="start" data-act="start" ${block ? 'disabled' : ''}><span>Start</span><small>Stage ${prog.stage} · ${c.totalMin} min${lst.liftedToday ? '' : ` + Day ${lst.day}`}</small></button>
+      <button class="start" data-act="start" ${block ? 'disabled' : ''}><span>Start</span><small>${first ? `Day ${lst.day}, then stage ${prog.stage} · ${c.totalMin} min` : `Stage ${prog.stage} · ${c.totalMin} min${lst.liftedToday ? '' : ` + Day ${lst.day}`}`}</small></button>
     </div>`;
 }
 
@@ -1305,17 +1306,24 @@ function liftCtx(now = Date.now()) {
 const CHANGE_MIN = 3;   // off the bike, water, over to the mat
 const maxMin = () => state.lift.maxMin || 70;
 
-function liftPlanFor(st, withRun) {
-  const ride = withRun ? cardioCtx().totalMin : 0;
+// Nov 30: on elliptical and bike days you lift first, while you're fresh, then
+// do the cardio: warm-up, primer, lift, stretch, cardio. Fat loss is the same
+// either way, and you have more left for the weights. Runs still go first.
+function liftFirst(st) {
+  return isBike() && !st.liftedToday && !store.loadLift();
+}
+
+function liftPlanFor(st, withRun, { first = false } = {}) {
+  const ride = withRun ? cardioCtx(Date.now(), { afterLift: first }).totalMin : 0;
   let pick = null;
   for (const o of [{ trim: false, short: false }, { trim: true, short: false }, { trim: true, short: true }]) {
     const plan = Lift.buildLift(state, st, { trim: o.trim, noLegs: st.legsRest });
-    const primer = stepsMin(Lift.primerSteps({ weak: st.weak, test: st.plankDue, warm: !withRun, short: o.short }));
+    const primer = stepsMin(Lift.primerSteps({ weak: st.weak, test: st.plankDue, warm: !withRun || first, short: o.short }));
     const hip = { hip: !!state.lift.hipCare };
     const stretch = stepsMin(o.short ? Lift.runStretchSteps(hip) : Lift.dayStretchSteps(st.day, st.weak, hip));
     const lift = Lift.liftMinutes(plan);
     const total = ride + (withRun ? CHANGE_MIN : 0) + primer + lift + stretch;
-    pick = { ...o, plan, ride, primer, lift, stretch, total, over: total > maxMin() };
+    pick = { ...o, plan, ride, primer, lift, stretch, total, first, over: total > maxMin() };
     if (!pick.over) break;
   }
   return pick;
@@ -1355,7 +1363,7 @@ function liftCardHTML(st, block) {
     return `<section class="lift-card done"><span class="eyebrow">Lift · Day ${st.last.day}</span><h2>Done today</h2>
       <p>${(st.last.sets || []).length} sets · back ${st.last.back}/10${c === 'pending' ? ' · back check tomorrow morning' : ` · ${c}`}</p></section>`;
   }
-  const fit = liftPlanFor(st, true);
+  const fit = liftPlanFor(st, true, { first: liftFirst(st) });
   const { trim, plan } = fit;
   const rows = plan.blocks.map((b, i) => `<li class="${b.optional ? 'opt' : ''}"><span class="lk">${b.optional ? '+' : i + 1}</span><span>${b.items.map(it => esc(exName(it.ex))).join(' <i>+</i> ')}${b.same ? ' <i>· same machine</i>' : ''}</span><em>${b.optional ? 'if time' : `${b.sets} sets`}</em></li>`).join('');
   const notes = [];
@@ -1376,11 +1384,14 @@ function liftCardHTML(st, block) {
   return `<section class="lift-card">
     <div class="hero-top"><span class="eyebrow">Lift · Day ${st.day}</span><div class="daypick" role="group" aria-label="Lift day">${days}</div></div>
     <ol class="lift-list">${rows}</ol>
-    <p class="lift-meta">${isBike() ? mach().label : 'Run'} ${fit.ride} + primer ${fit.primer} + lift ${fit.lift} + stretch ${fit.stretch} + ${CHANGE_MIN} between ≈ <b>${fit.total} min</b> total</p>
+    <p class="lift-meta">${fit.first
+      ? `Warm-up and primer ${fit.primer} + lift ${fit.lift} + stretch ${fit.stretch} + ${CHANGE_MIN} between + ${mach().lc} ${fit.ride} ≈ <b>${fit.total} min</b> total`
+      : `${isBike() ? mach().label : 'Run'} ${fit.ride} + primer ${fit.primer} + lift ${fit.lift} + stretch ${fit.stretch} + ${CHANGE_MIN} between ≈ <b>${fit.total} min</b> total`}</p>
     ${notes.length ? `<ul class="lift-notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
-    <div class="lift-only"><button class="btn" data-act="lift-only" ${block ? 'disabled' : ''}>Lift only</button><small>${isBike()
-      ? mach().liftOnly
-      : 'Starts with 5 min on the bike. Has leg work, so leave 48 h before your next run.'}</small></div>
+    <div class="lift-only${fit.first ? ' two' : ''}"><button class="btn" data-act="lift-only" ${block ? 'disabled' : ''}>Lift only</button>${fit.first
+      ? `<button class="btn" data-act="cardio-only" ${block ? 'disabled' : ''}>${esc(mach().label)} only</button>`
+      : ''}<small>${!isBike() ? 'Starts with 5 min on the bike. Has leg work, so leave 48 h before your next run.'
+      : fit.first ? `Start does the lift first, then the ${esc(mach().lc)}.` : mach().liftOnly}</small></div>
   </section>`;
 }
 
@@ -1419,14 +1430,14 @@ function lsLoop() {
   if (restT) restTick();
 }
 
-function startLift(withRun) {
+function startLift(withRun, { first = false } = {}) {
   const st = liftCtx();
-  const { trim, short, plan } = liftPlanFor(st, withRun);
+  const { trim, short, plan } = liftPlanFor(st, withRun, { first });
   if (!plan.blocks.length) return toast('Nothing safe to lift today. Rest up.');
   const targets = {};
   for (const b of plan.blocks) for (const i of b.items) targets[i.ex] = Lift.target(state, i.ex, st);
   ls = {
-    id: uid(), day: plan.day, withRun, warm: !withRun, startedAt: Date.now(), plan, trim, short, noLegs: !!st.legsRest, reset: st.reset,
+    id: uid(), day: plan.day, withRun, warm: !withRun || first, cardioAfter: first, startedAt: Date.now(), plan, trim, short, noLegs: !!st.legsRest, reset: st.reset,
     st: { backColor: st.backColor, shoulders: st.shoulders }, early: st.early,
     phase: 'primer', ptr: { b: 0, r: 0, k: 0 }, sets: [], skipped: [], setupList: [], tweak: null,
     primer: false, cooldown: false, test: st.plankDue ? {} : null, weak: st.weak, targets, next: {}, cur: null, ci: null,
@@ -1931,6 +1942,16 @@ function liftCheckinHTML() {
   </div>`;
 }
 
+// Cardio already logged today, so the lift result doesn't offer it again.
+const cardioToday = () => { const r = sortedCardio().at(-1); return !!r && daysBetween(r.at, Date.now()) === 0; };
+
+// After a lift-first workout: straight on to the cardio.
+function cardioNextHTML() {
+  const c = cardioCtx(Date.now(), { afterLift: true });
+  return `<button class="start inline lift-go" data-act="cardio-after"><span>${esc(mach().label)}</span><small>Stage ${c.prog.stage} · ${c.totalMin} min</small></button>
+    <div class="row after-run"><button class="btn ghost" data-act="result-done">Done for today</button></div>`;
+}
+
 function liftResultHTML(s) {
   const c = s.prelim;
   const st = liftCtx();
@@ -1957,7 +1978,7 @@ function liftResultHTML(s) {
       <div><dt>Burn</dt><dd>${s.kcal}<small>kcal</small></dd></div>
       <div><dt>Back</dt><dd>${s.back}<small>/10</small></dd></div>
     </dl>
-    <button class="start inline" data-act="result-done"><span>Done</span></button>
+    ${s.cardioAfter && isBike() && !cardioToday() ? cardioNextHTML() : '<button class="start inline" data-act="result-done"><span>Done</span></button>'}
   </div>`;
 }
 
@@ -2161,39 +2182,69 @@ function onboardUnits(u) {
   $$('[data-u=s]', f).forEach(e => { e.textContent = toImp ? 'mph' : 'km/h'; });
 }
 
+// The cardio itself, after any pain or rest-day questions.
+async function startCardio(afterLift = false) {
+  const now = Date.now();
+  const c = cardioCtx(now, { afterLift });
+  const rest = c.rest;
+  if (c.bike) {
+    if (rest) {
+      const ok = await ask('Your body flagged pain', `Your last ${mach().noun} was a red day. The plan says rest until ${fmtDay(rest.until)}.`,
+        [{ label: 'Rest instead', value: false, cls: 'primary' }, { label: 'Go anyway', value: true }]);
+      if (!ok) return;
+    }
+    return startWorkout(c);
+  }
+  if (rest) {
+    const ok = await ask(
+      rest.kind === 'red' ? 'Your body flagged pain' : 'Rest day?',
+      rest.kind === 'red'
+        ? `Your last run was a red day. The plan says rest until ${fmtDay(rest.until)}.`
+        : `You ran ${rest.since === 0 ? 'today' : 'yesterday'}. Shins and Achilles do better with a day off between runs.`,
+      [{ label: 'Rest instead', value: false, cls: 'primary' }, { label: 'Run anyway', value: true }]);
+    if (!ok) return;
+  } else {
+    const st = liftCtx(now);
+    if (st.last && !st.last.withRun && !st.last.noLegs && daysBetween(st.lastT, now) === 1) {
+      const ok = await ask('Leg work yesterday', 'You lifted with leg work yesterday. Legs do better with 48 hours before a run.',
+        [{ label: 'Rest instead', value: false, cls: 'primary' }, { label: 'Run anyway', value: true }]);
+      if (!ok) return;
+    }
+  }
+  startWorkout(c);
+}
+
 // ---- actions ---------------------------------------------------------------
 
 const actions = {
   async start() {
     audio.unlock();
     const now = Date.now();
-    const c = cardioCtx(now);
-    const rest = c.rest;
-    if (c.bike) {
-      if (rest) {
-        const ok = await ask('Your body flagged pain', `Your last ${mach().noun} was a red day. The plan says rest until ${fmtDay(rest.until)}.`,
-          [{ label: 'Rest instead', value: false, cls: 'primary' }, { label: 'Go anyway', value: true }]);
-        if (!ok) return;
+    const lst = liftCtx(now);
+    if (liftFirst(lst) && liftPlanFor(lst, true, { first: true }).plan.blocks.length) {
+      if (lst.lastT !== null && daysBetween(lst.lastT, now) === 1) {
+        const v = await ask('You lifted yesterday', 'Muscles do better with a day in between, and every lift works your whole body.',
+          [{ label: `${mach().label} only`, value: 'cardio', cls: 'primary' }, { label: 'Lift anyway', value: 'lift' }]);
+        if (v === 'cardio') return startCardio(false);
+        if (v !== 'lift') return;
       }
-      return startWorkout(c);
+      return startLift(true, { first: true });
     }
-    if (rest) {
-      const ok = await ask(
-        rest.kind === 'red' ? 'Your body flagged pain' : 'Rest day?',
-        rest.kind === 'red'
-          ? `Your last run was a red day. The plan says rest until ${fmtDay(rest.until)}.`
-          : `You ran ${rest.since === 0 ? 'today' : 'yesterday'}. Shins and Achilles do better with a day off between runs.`,
-        [{ label: 'Rest instead', value: false, cls: 'primary' }, { label: 'Run anyway', value: true }]);
-      if (!ok) return;
-    } else {
-      const st = liftCtx(now);
-      if (st.last && !st.last.withRun && !st.last.noLegs && daysBetween(st.lastT, now) === 1) {
-        const ok = await ask('Leg work yesterday', 'You lifted with leg work yesterday. Legs do better with 48 hours before a run.',
-          [{ label: 'Rest instead', value: false, cls: 'primary' }, { label: 'Run anyway', value: true }]);
-        if (!ok) return;
-      }
-    }
-    startWorkout(c);
+    return startCardio(isBike() && lst.liftedToday);
+  },
+
+  // The cardio after a lift-first workout.
+  'cardio-after'() {
+    hideScreen();
+    view = 'today';
+    render();
+    audio.unlock();
+    startCardio(true);
+  },
+
+  'cardio-only'() {
+    audio.unlock();
+    startCardio(false);
   },
 
   morning(el) {
@@ -3018,7 +3069,7 @@ const actions = {
       day: ls.day, withRun: !!ls.withRun, sets: ls.sets, skipped: ls.skipped, primer: !!ls.primer, cooldown: !!ls.cooldown, setup: ls.setupList || [],
       back: c.back, catch: c.catch, radiating: c.radiating, shoulders: c.shoulders, tweak: ls.tweak, notes: c.notes,
       durSec, kcal: Lift.liftKcal(durSec, state.profile.weight, units()), units: units(), weight: state.profile.weight,
-      reset: !!ls.reset, trimmed: !!ls.trim, noLegs: !!ls.noLegs,
+      reset: !!ls.reset, trimmed: !!ls.trim, noLegs: !!ls.noLegs, ...(ls.cardioAfter ? { cardioAfter: true } : {}),
     };
     s.prelim = Lift.liftPrelim(s);
     state.lifts.push(s);
