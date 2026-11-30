@@ -42,6 +42,13 @@ delete state.lift.swaps.latraise;
 // bike), and go easy on that hip until you say it has settled.
 state.bike.machine ||= 'elliptical';
 state.lift.hipCare ??= true;
+// Nov 30: your outer hip has settled, so the leg push-out and figure-4 stretch
+// come back. Phase 2 is folded into the days now, so no offer for it. Once.
+if (!state.lift.nov30) {
+  state.lift.hipCare = false;
+  state.lift.phase2 = false;
+  state.lift.nov30 = true;
+}
 // Nov 5: you asked for 45 s rests. Set once, so you can still change it in Settings.
 if (!state.lift.rest45) {
   state.lift.rest = 45;
@@ -721,7 +728,6 @@ function settingsHTML() {
         <div class="seg">${Lift.REST_CHOICES.map(v => `<button data-act="set-num" data-path="lift.rest" data-v="${v}" aria-pressed="${Lift.mainRest(state) === v}">${v} s</button>`).join('')}</div>
         <small>For the 3-set exercises. The 2-set ones rest 60 s, or 45 s if you pick 45. Leg press, rows and split squats always get at least 90 s. Skip rest any time.</small></div>
       ${toggleHTML('lift.hipCare', 'Go easy on my outer hip', 'Leaves out the leg push-out machine and the figure-4 stretch. Turn it off once your hip has settled.')}
-      ${state.lift.phase2 !== null ? toggleHTML('lift.phase2', 'Phase 2 exercises', 'Romanian deadlift, Bulgarian split squat, 45° back extension') : ''}
       ${Object.keys(state.lift.swaps).length ? `<button class="btn wide" data-act="swaps-reset">Undo my exercise swaps (${Object.keys(state.lift.swaps).length})</button>` : ''}
       <button class="btn wide" data-act="plank-redo">${state.lift.plankDue ? 'Side plank test is due next lift' : 'Side plank test next lift'}</button>
     </section>

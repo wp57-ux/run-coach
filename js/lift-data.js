@@ -23,7 +23,7 @@ export const EX = {
     why: 'Chest and triceps: a fuller chest and pushing strength. On a machine you control the range, so your shoulders stay comfortable.',
   },
   csrow: {
-    name: 'Chest-supported row', fig: 'csrow', reps: [8, 12], bigRest: true, alts: ['cablerow'],
+    name: 'Chest-supported row', fig: 'csrow', reps: [8, 12], bigRest: true, alts: ['cablerow', 'dbrow'],
     cue: 'Chest stays on the pad. Pull your elbows back past your body, then lower slowly.',
     why: 'A thicker mid-back and better posture. It pulls your shoulders back and balances all the pressing, which your rotator cuffs need. The pad keeps your low back out of it.',
   },
@@ -68,7 +68,7 @@ export const EX = {
     why: 'Rear shoulders and the rotator cuff muscles that turn your arm out. Directly good for your shoulders and your posture.',
   },
   legcurl: {
-    name: 'Seated leg curl', fig: 'legcurl', reps: [10, 12], alts: ['lyingcurl'],
+    name: 'Seated leg curl', fig: 'legcurl', reps: [10, 12], alts: ['lyingcurl', 'rdl'],
     cue: 'Pad just above your heels. Curl down and under, then let it up slowly.',
     why: 'Hamstrings, which balance your quads and help keep your knees stable.',
   },
@@ -83,7 +83,7 @@ export const EX = {
     why: 'Chest, shoulders, triceps and core in one move. Your hands stay planted while your shoulder blades move freely, which is usually kinder to rotator cuffs than dumbbell presses.',
   },
   cablerow: {
-    name: 'Seated cable row', fig: 'cablerow', reps: [8, 12], bigRest: true, back: 'load', safe: 'csrow', alts: ['csrow'],
+    name: 'Seated cable row', fig: 'cablerow', reps: [8, 12], bigRest: true, back: 'load', safe: 'csrow', alts: ['dbrow', 'csrow'],
     cue: 'Sit tall and keep your torso still. Pull the handle to your belly, elbows back. No rocking.',
     why: 'Mid-back and rear shoulders, for posture and a thicker-looking back.',
   },
@@ -140,9 +140,16 @@ export const EX = {
     why: 'Lats, the muscles that give your back a V-shape and make your waist look narrower. Builds pulling strength.',
   },
   glutebridge: {
-    name: 'Glute bridge', fig: 'glutebridge', reps: [10, 15], back: 'load', safe: null, alts: ['hipthrust'],
+    name: 'Glute bridge', fig: 'glutebridge', reps: [10, 15], back: 'load', safe: null, alts: ['backext'],
     cue: 'On your back, dumbbell on your hips, feet flat. Drive your hips up with your glutes and keep your ribs down.',
     why: 'Glutes: the biggest muscles supporting your pelvis and low back. They shape your backside and help your running.',
+  },
+  // Nov 30, approved by you: replaces the seated cable row on day C (that
+  // machine reads about half). Back-safe swap: the chest-supported row.
+  dbrow: {
+    name: 'One-arm dumbbell row', fig: 'dbrow', reps: [8, 12], perSide: true, back: 'load', safe: 'csrow', alts: ['csrow', 'cablerow'],
+    cue: 'Same-side hand and knee on a flat bench, back flat like a table. Pull the dumbbell up toward your hip, elbow close to your side, then lower slowly. Don’t twist. Left arm first. Any low-back pain: swap to the chest-supported row.',
+    why: 'Lats and mid-back one side at a time, so a weaker side can’t hide. Bracing on the bench trains your trunk to resist twisting. And a dumbbell weighs the same every day, unlike the row machines.',
   },
   // Nov 16, approved by you: for days the chest press is taken.
   pecdeck: {
@@ -199,12 +206,12 @@ export const EX = {
   },
   bss: {
     name: 'Bulgarian split squat', fig: 'bss', reps: [8, 12], perSide: true, bigRest: true, back: 'load', safe: 'legext', alts: ['splitsquat'],
-    cue: 'Back foot up on a bench. Torso tall, lower straight down, front knee over your foot.',
+    cue: 'Back foot up on a bench. Torso tall, lower straight down, front knee over your foot. If your outer hip complains, swap back to the split squat.',
     why: 'Each leg works on its own, like in running. The harder version of the split squat.',
   },
   backext: {
-    name: '45° back extension', fig: 'backext', reps: [10, 15], back: 'load', safe: null, alts: [],
-    cue: 'Hips on the pad. Hinge down with a flat back, rise until your body is straight, no further. Bodyweight first: enter 0.',
+    name: '45° back extension', fig: 'backext', reps: [10, 15], back: 'load', safe: null, alts: ['glutebridge'],
+    cue: 'Hips on the pad. Hinge down with a flat back, rise until your body is straight, no further. Bodyweight first: enter 0. Any back pain: stop and swap to the glute bridge.',
     why: 'Endurance for the muscles along your spine, which helps guard against back pain.',
   },
 };
@@ -212,7 +219,10 @@ export const EX = {
 // Straight sets: every set of one exercise, then the next. No supersets (a
 // busy gym), except back-to-back on the same machine. Every exercise here was
 // approved by you on Oct 19. 3-set exercises rest 45 s (Settings), 2-set ones
-// 45 s, big lifts 90 s. The calf exercises stay listed but are left out (Nov 10).
+// 45 s, big lifts 90 s. No calf exercises (Nov 10).
+// Nov 30, your picks: back extension on day A (glute bridge if your back
+// complains), one-arm dumbbell row and Bulgarian split squat on day C, triceps
+// before biceps. The Romanian deadlift is only a swap for the leg curl.
 // same = stays on the machine from the exercise before.
 export const DAYS = {
   A: {
@@ -221,7 +231,7 @@ export const DAYS = {
       { ex: 'chestpress', sets: 3 },
       { ex: 'csrow', sets: 3 },
       { ex: 'legpress', sets: 3 },
-      { ex: 'calfpress', sets: 2, same: 'Stay on the leg press' },
+      { ex: 'backext', sets: 2 },
       { ex: 'latraise', sets: 2 },
     ],
   },
@@ -239,12 +249,11 @@ export const DAYS = {
     stretch: 'hamstrap',
     list: [
       { ex: 'assistdip', sets: 3 },
-      { ex: 'cablerow', sets: 3 },
-      { ex: 'splitsquat', sets: 2 },
+      { ex: 'dbrow', sets: 3 },
+      { ex: 'bss', sets: 2 },
       { ex: 'hipabd', sets: 2 },
-      { ex: 'seatedcalf', sets: 2 },
-      { ex: 'hammercurl', sets: 2, optional: true },
       { ex: 'pushdown', sets: 2, optional: true },
+      { ex: 'hammercurl', sets: 2, optional: true },
     ],
   },
 };
@@ -255,14 +264,14 @@ export const JUMP_NAME = {
   shoulderpress: 'Shoulder press', pulldown: 'Pulldown', legcurl: 'Leg curl', facepull: 'Face pull', suitcase: 'Carry',
   assistdip: 'Dips', pushup: 'Push-up', cablerow: 'Row', splitsquat: 'Split squat', hipabd: 'Leg push-out',
   seatedcalf: 'Calves', hammercurl: 'Biceps', pushdown: 'Triceps', pecdeck: 'Pec deck',
+  dbrow: 'Row', bss: 'Split squat', backext: 'Back ext', glutebridge: 'Bridge', rdl: 'Deadlift', lyingcurl: 'Leg curl',
 };
 
 // Offered after 6 weeks with no red back days.
-export const PHASE2 = {
-  A: { calfpress: 'backext' },
-  B: { legcurl: 'rdl' },
-  C: { splitsquat: 'bss' },
-};
+// Nov 30: the back extension and Bulgarian split squat are now in the days
+// themselves, and you'd rather not do the Romanian deadlift (it's a swap on
+// the leg curl instead), so phase 2 has nothing left to add.
+export const PHASE2 = { A: {}, B: {}, C: {} };
 
 // ---- primer ----------------------------------------------------------------
 

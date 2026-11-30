@@ -138,14 +138,16 @@ export function buildLift(state, st, { day = st.day, trim = false, noLegs = fals
   return { day, blocks };
 }
 
-// About 45 s a set, the rests in between, and a minute and a half to move to
-// the next machine (half a minute when you stay on the same one).
+// About 45 s a set (twice that when each side goes in turn), the rests in
+// between, and a minute and a half to move to the next machine (half a minute
+// when you stay on the same one).
 export function liftMinutes(plan, { optional = false } = {}) {
   let min = 0;
   for (const b of plan.blocks) {
     if (b.optional && !optional) continue;
     const n = b.sets * b.items.length;
-    min += n * 0.75 + (n - 1) * b.rest / 60 + (b.same ? 0.5 : 1.5);
+    const perSet = EX[b.items[0].ex]?.perSide ? 1.5 : 0.75;
+    min += n * perSet + (n - 1) * b.rest / 60 + (b.same ? 0.5 : 1.5);
   }
   return Math.round(min);
 }
@@ -398,7 +400,8 @@ export function primerSteps({ weak, test, warm, short = false }) {
     });
     if (weak) {
       s.push(ready('sideplank', weak, 5, 'switch'));
-      holds(s, 'sideplank', 2, weak, `Extra set · ${sideName[weak].toLowerCase()} side`);
+      // Nov 30: 3 holds (was 2) until the sides are within 5%.
+      holds(s, 'sideplank', 3, weak, `Extra set · ${sideName[weak].toLowerCase()} side`);
     }
   }
 
