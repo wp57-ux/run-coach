@@ -17,7 +17,7 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '19 · Nov 16';
+const APP_VERSION = '20 · Nov 30';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
@@ -3184,6 +3184,18 @@ async function handleSyncLink() {
   let cloud = null;
   try { cloud = await Sync.pull(); } catch {}
   if (cloud?.state && Sync.count(cloud.state) - Sync.count(state) >= 3) {
+    // Nov 30: a new phone with nothing on it gets the history straight away,
+    // before the welcome screens.
+    if (!state.onboarded || Sync.count(state) === 0) {
+      const n = s => historyText(s?.lifts?.length || 0, s?.sessions?.length || 0);
+      const yes = await ask('Bring your history to this phone?', `Your cloud copy from ${fmtDay(cloud.savedAt)}, ${fmtTime(cloud.savedAt)} has ${n(cloud.state)}. It replaces what’s on this phone.`,
+        [{ label: 'Not now', value: false }, { label: 'Restore', value: true, cls: 'primary' }]);
+      if (yes) {
+        if (!store.save(cloud.state)) return toast('Couldn’t save. Is the phone’s storage full?');
+        Sync.restored();
+        return location.reload();
+      }
+    }
     render();
     toast('Cloud copy on. The cloud has more history than this phone: Settings › Cloud copy to restore it.', 6000);
     await Sync.push(state);
