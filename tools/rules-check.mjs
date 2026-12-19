@@ -83,12 +83,27 @@ eq('add link with the dumbbell row parses', L.parseAddCode(`#add=${code}`)?.sets
 
 // ---- elliptical ----
 const m = 'elliptical';
-eq('elliptical never over 21 min (setup too)', B.ELLIPTICAL_STAGES.every(x => [false, true].every(setup => B.bikeTotals(B.bikeSegments(x.n, m, { setup })).totalSec <= 21 * 60)), true);
+eq('elliptical and StairMaster never over 15 min (alone, after a lift, setup)', ['elliptical', 'stairs'].every(mm => B.MACHINES[mm].stages.every(x => [false, true].every(setup => [false, true].every(afterLift => B.bikeTotals(B.bikeSegments(x.n, mm, { setup, afterLift })).totalSec <= 15 * 60)))), true);
+eq('a session cut to fit is named for what it is', [B.trimmedName(1, m, B.bikeSegments(1, m)), B.trimmedName(2, 'stairs', B.bikeSegments(2, 'stairs'))], ['9 min steady', null]);
 eq('elliptical hard 115%, easy 60%', [B.zoneTarget('hard', 150, 'watts', m), B.zoneTarget('easy', 150, 'watts', m)], [175, 90]);
 eq('bike hard stays 135%', B.zoneTarget('hard', 160, 'watts', 'bike'), 215);
-const segs4 = o => B.bikeSegments(4, m, o);
-eq('after a lift: 2 min warm-up, same intervals', [segs4({ afterLift: true })[0].sec / 60, segs4({ afterLift: true }).length], [2, segs4({}).length]);
-eq('elliptical after a lift is 2 min shorter at every stage', B.ELLIPTICAL_STAGES.map(x => (B.bikeTotals(B.bikeSegments(x.n, m)).totalSec - B.bikeTotals(B.bikeSegments(x.n, m, { afterLift: true })).totalSec) / 60), B.ELLIPTICAL_STAGES.map(() => 2));
+eq('after a lift: 2 min warm-up', B.bikeSegments(4, m, { afterLift: true })[0].sec / 60, 2);
+
+// ---- StairMaster and heart rate (Dec 19) ----
+const sm = 'stairs';
+eq('StairMaster builds 8 → 10 → 12 steady minutes: 11, 13, 15 min in all', B.STAIR_STAGES.map(x => Math.round(B.bikeTotals(B.bikeSegments(x.n, sm)).totalSec / 60)), [11, 13, 15]);
+eq('StairMaster is the same length after a lift', B.STAIR_STAGES.map(x => B.bikeTotals(B.bikeSegments(x.n, sm, { afterLift: true })).totalSec === B.bikeTotals(B.bikeSegments(x.n, sm)).totalSec), [true, true, true]);
+eq('StairMaster targets by level or feel only', B.MACHINES[sm].units, ['level', 'feel']);
+eq('StairMaster unit defaults to levels', B.unitOf({ bike: { machine: sm } }), 'level');
+eq('heart-rate zone: max 208 − 0.7 × age, 65–77% in 5s, talk-test shift', [B.hrZone({ age: 40 }), B.hrZone({ age: 60, shift: 5 }), B.hrZone({ age: null })], [{ max: 180, low: 115, high: 140 }, { max: 166, low: 115, high: 135 }, null]);
+eq('climbing fitness = floors per 1,000 heartbeats', [B.floorsPerBeats({ floors: 50, hr: { avg: 128 }, totalSec: 900 }), B.floorsPerBeats({ floors: 50, totalSec: 900 })], [26, null]);
+eq('new users start with no age and no shift', DEFAULTS.hr, { age: null, shift: 0 });
+
+// ---- balance holds and slow lowering (Dec 19) ----
+eq('balance holds never before leg work, carries or big-rest lifts', ['legpress', 'legcurl', 'bss', 'splitsquat', 'hipabd', 'csrow', 'suitcase', 'rdl'].some(x => LD.BALANCE_OK.has(x)), false);
+eq('every balance exercise exists', [...LD.BALANCE_OK].every(x => !!LD.EX[x]), true);
+eq('balance holds on, easiest level, for new users', [DEFAULTS.lift.balanceOn, DEFAULTS.lift.balance], [true, 1]);
+eq('slow lowering on leg press and split squats', ['legpress', 'bss', 'splitsquat'].map(x => LD.EX[x].tempo), ['3 s down', '3 s down', '3 s down']);
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

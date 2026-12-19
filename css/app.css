@@ -715,3 +715,21 @@ body.test::before {
   .choice b { font-size: 17px; }
   .wk-btn { font-size: 20px; }
 }
+
+/* Dec 19: heart rate under the big target on the StairMaster */
+.wk-hr { margin: 10px 0 6px; display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.wk-hr[hidden] { display: none; }
+.wk-bpm { font-family: var(--display); font-weight: 900; font-size: 40px; line-height: 1; padding: 4px 14px 6px; border-radius: 999px; background: rgba(0, 0, 0, .18); font-variant-numeric: tabular-nums; }
+.wk-bpm[data-z=high] { background: var(--red); color: #fff; }
+.wk-bpm[data-z=low] { background: var(--walk-deep); color: #fff; }
+.wk-hr small { font-size: 16px; font-weight: 700; opacity: .9; }
+.wk .wk-hrbtn { background: rgba(0, 0, 0, .2); color: var(--wk-ink); border-color: transparent; min-height: 48px; }
+/* Dec 19: balance holds in rests */
+.rest-bal { margin: -10px 0 18px; padding: 10px 14px; border: 1px solid var(--line-2); border-radius: 12px; max-width: 360px; }
+.rest-bal p { margin: 0; color: var(--ink-2); }
+.rest-bal p b { color: var(--ink); }
+.rest-bal .eyebrow { display: block; margin-bottom: 2px; }
+.rest-bal-k { display: flex; justify-content: center; gap: 8px; }
+.rest-bal-k:empty { display: none; }
+.hr-zone { align-items: center; justify-content: space-between; }
+.hr-zone b { font-family: var(--display); font-weight: 800; font-size: 26px; }

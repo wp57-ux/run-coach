@@ -6,9 +6,10 @@ import {
 import { planTotals, sessionTotals } from './calories.js';
 import { AudioCoach } from './audio.js';
 import { Workout } from './workout.js';
-import { EX, JUMP_NAME } from './lift-data.js';
+import { EX, JUMP_NAME, BALANCE_OK } from './lift-data.js';
 import * as Lift from './lift.js';
 import * as Bike from './bike.js';
+import * as Hr from './hr.js';
 import { Guide } from './guide.js';
 import * as Sync from './sync.js';
 
@@ -17,7 +18,7 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '24 · Dec 19';
+const APP_VERSION = '25 · Dec 19';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
@@ -54,6 +55,12 @@ delete state.lift.swaps.latraise;
 // bike), and go easy on that hip until you say it has settled.
 state.bike.machine ||= 'elliptical';
 state.lift.hipCare ??= true;
+// Dec 19: cardio is the StairMaster now, at an easy heart rate, to get ready
+// for May's 8-hour orienteering; 15 minutes at most. Once.
+if (!state.lift.dec19b) {
+  if (state.cardio === 'bike') state.bike.machine = 'stairs';
+  state.lift.dec19b = true;
+}
 // Nov 30: your outer hip has settled, so the leg push-out and figure-4 stretch
 // come back. Phase 2 is folded into the days now, so no offer for it. Once.
 if (!state.lift.nov30) {
@@ -221,8 +228,10 @@ function cardioCtx(now = Date.now(), { afterLift = false } = {}) {
   const segs = Bike.bikeSegments(prog.stage, m.key, { setup, afterLift });
   const t = Bike.bikeTotals(segs);
   const power = unit !== 'feel' ? prog.power : null;
+  // Cut to fit the 15-minute limit? Then the name says what you'll really do.
+  const info = Bike.bikeStage(prog.stage, m.key), cut = Bike.trimmedName(prog.stage, m.key, segs);
   return {
-    bike: true, noun: m.noun, prog, info: Bike.bikeStage(prog.stage, m.key), segs, power, unit,
+    bike: true, noun: m.noun, prog, info: cut ? { ...info, name: cut } : info, segs, power, unit, zone: m.hr ? Bike.hrZone(state.hr) : null,
     totalMin: Math.round(t.totalSec / 60), workSec: t.workSec,
     kcal: Bike.bikeKcal(Bike.planSecByType(segs), unit === 'watts' ? power : null, state.profile.weight, units(), m.key),
     rest: Bike.bikeRest(prog, now), setup, afterLift,
@@ -261,6 +270,7 @@ const warmTop = (power, unit) => (unit === 'level' ? Math.max(1, power - 2) : Ma
 
 // The big number on the workout screen for this part.
 function segTarget(seg) {
+  if (wk?.zone && seg.type === 'steady') return `${wk.zone.low}–${wk.zone.high} bpm`;
   if (wk?.mode !== 'bike' || !wk.unit || wk.unit === 'feel') return '';
   if (wk.setup && seg.type === 'steady') return 'Find it';
   if (!wk.power) return '';
@@ -278,21 +288,33 @@ function bikeHeroHTML(c) {
       ? `This ${m.noun} sets your <b>steady level</b>. In the steady part, pick the level where you’re breathing harder but can still talk in short sentences, and remember it for the check-in.`
       : `This ${m.noun} sets your <b>steady power</b>. In the steady part, settle on an effort where you’re breathing harder but can still talk in short sentences, then note the watts on the screen.`
     : power ? (c.unit === 'watts' ? 'Go by the watts on the screen, not the METs.' : '') : m.feelHelp;
+  const z = c.zone;
+  const hrTip = !m.hr ? '' : z
+    ? `Steady part: keep your heart rate at <b>${z.low}–${z.high}</b>, where you can just talk in full sentences. Change the level to stay there.${power ? '' : ' Note the level you settle on for the check-in.'}${Hr.supported() ? '' : ' This phone can’t connect to an armband, so go by the talk test.'}`
+    : 'Add your age in Settings › Heart rate to get your heart-rate zone. Until then, climb at a pace where you can just talk in full sentences.';
   return `<section class="hero">
       <div class="hero-top"><span class="eyebrow">Next ${m.noun} · Stage ${prog.stage}</span>${c.setup ? `<span class="tag">Setup ${m.noun}</span>` : info.milestone ? `<span class="tag">${esc(info.milestone)}</span>` : ''}</div>
       <h1>${esc(info.name)}</h1>
       ${matrixHTML(c.segs)}
-      <div class="legend"><span class="walk">Easy</span><span class="run">Steady</span>${m.shown.includes('strong') ? '<span class="strong">Strong</span>' : ''}<span class="hard">Hard</span><span class="easy">Warm-up / cool-down</span></div>
+      <div class="legend"><span class="walk">Easy</span><span class="run">Steady</span>${m.shown.includes('strong') ? '<span class="strong">Strong</span>' : ''}${m.shown.includes('hard') ? '<span class="hard">Hard</span>' : ''}<span class="easy">Warm-up / cool-down</span></div>
       <dl class="stats">
         <div><dt>Total</dt><dd>${c.totalMin}<small>min</small></dd></div>
         <div><dt>Working</dt><dd>${fmtMins(c.workSec)}<small>min</small></dd></div>
         <div><dt>Burn</dt><dd>${c.kcal}<small>kcal</small></dd></div>
-        ${steadyStat(power, c.unit)}
+        ${m.hr ? '' : steadyStat(power, c.unit)}
       </dl>
-      ${c.setup ? '' : bikeTargetsStatsHTML(c.segs, power, c.unit)}
+      ${m.hr ? stairAimHTML(c) : c.setup ? '' : bikeTargetsStatsHTML(c.segs, power, c.unit)}
       ${streakHTML(prog, true)}
-      <p class="hint">${tip} ${m.form}</p>
+      <p class="hint">${m.hr ? hrTip : tip} ${m.form}</p>
     </section>`;
+}
+
+// The StairMaster aims by heart rate; the level is only where you start.
+function stairAimHTML(c) {
+  const z = c.zone;
+  const start = c.power && c.unit === 'level' ? c.power : null;
+  if (!z && !start) return '';
+  return `<p class="eyebrow tgts-k">Aim for</p><dl class="stats tgts">${z ? `<div><dt>Heart rate</dt><dd>${z.low}–${z.high}<small>bpm</small></dd></div>` : ''}${start ? `<div><dt>Start at</dt><dd>L${start}</dd></div>` : ''}</dl>`;
 }
 
 function runHeroHTML(c) {
@@ -508,9 +530,27 @@ function powerHTML(prog) {
         <div><small>Change</small><b class="${prog.power > ps[0].power ? 'ok' : ''}">${prog.power >= ps[0].power ? '+' : ''}${prog.power - ps[0].power}<i>${u}</i></b></div>
       </div>
       ${ps.length > 1 ? `<div class="power-spark">${sparkSVG(ps.slice(-20).map(x => x.power))}</div>` : ''}
-      <p class="note">${unit === 'level'
+      <p class="note">${mach().hr ? 'Each climb starts at the level you logged last time. Your heart rate decides where you go from there.' : unit === 'level'
         ? `${mach().Nouns} that feel easy move you up a level once the next-morning check confirms them. Hard ones take a level off.`
         : `${mach().Nouns} that feel easy add 5 W once the next-morning check confirms them. Hard ones take 5 W off.`}</p>
+    </section>`;
+}
+
+// Dec 19: floors per 1,000 heartbeats, climb by climb.
+function climbHTML() {
+  const pts = sortedCardio().filter(s => s.mode === 'bike' && s.machine === 'stairs').map(s => ({ s, v: Bike.floorsPerBeats(s) })).filter(p => p.v !== null);
+  const z = Bike.hrZone(state.hr);
+  const zoneLine = z ? `Your steady zone: <b>${z.low}–${z.high} bpm</b> (estimated max ${z.max}).` : 'Add your age in Settings to get your heart-rate zone.';
+  if (!pts.length) return `<section class="group"><h2>Climbing fitness</h2><p class="note">Floors per 1,000 heartbeats. Log floors and heart rate after a climb and it starts here: the more you climb at the same heart rate, the fitter you are. ${zoneLine}</p></section>`;
+  const first = pts[0], last = pts.at(-1), ch = Math.round((last.v - first.v) * 10) / 10;
+  return `<section class="group"><h2>Climbing fitness</h2>
+      <div class="plank">
+        <div><small>Now</small><b>${last.v}</b></div>
+        <div><small>First climb</small><b>${first.v}</b></div>
+        <div><small>Change</small><b class="${ch > 0 ? 'ok' : ''}">${ch >= 0 ? '+' : ''}${ch}</b></div>
+      </div>
+      ${pts.length > 1 ? `<div class="power-spark">${sparkSVG(pts.slice(-20).map(p => p.v))}</div>` : ''}
+      <p class="note">Floors per 1,000 heartbeats: it goes up when you climb more at the same heart rate. Last climb: <b>${last.s.floors}</b> floors at <b>${last.s.hr.avg}</b> bpm. ${zoneLine}</p>
     </section>`;
 }
 
@@ -574,6 +614,7 @@ function progressHTML() {
         <div><dt>Burn</dt><dd>${cur.kcal}<small>kcal</small></dd></div>
       </dl>
     </section>
+    ${bike && mach().hr ? climbHTML() : ''}
     ${bike ? powerHTML(prog) : ''}
     <section class="group">
       <div class="gh"><h2>Last 8 weeks</h2>
@@ -603,7 +644,7 @@ function progressHTML() {
 function bikeSettingsHTML() {
   const bp = Bike.bikeProgression(state);
   const unit = bunit(), U = Bike.UNITS[unit], m = mach();
-  const seg = [['level', 'Levels'], ['watts', 'Watts'], ['feel', 'By feel']]
+  const seg = [['level', 'Levels'], ['watts', 'Watts'], ['feel', 'By feel']].filter(([v]) => (m.units || ['level', 'watts', 'feel']).includes(v))
     .map(([v, l]) => `<button data-act="bike-unit" data-v="${v}" aria-pressed="${unit === v}">${l}</button>`).join('');
   const help = {
     level: m.levelHelp,
@@ -617,8 +658,31 @@ function bikeSettingsHTML() {
         <div class="row power-row"><div class="inp"><input id="powerIn" type="number" inputmode="numeric" min="${U.min}" max="${U.max}" step="${U.step}" placeholder="Set on your first ${m.noun}" value="${bp.power ?? ''}"><em>${unit === 'level' ? 'level' : 'W'}</em></div>
         <button class="btn" data-act="power-set">Set</button></div></label>
       <button class="btn wide" data-act="power-redo">Redo the setup ${m.noun} next time</button>` : ''}
+    </section>
+    ${m.hr ? hrSettingsHTML() : ''}`;
+}
+
+function hrSettingsHTML() {
+  const z = Bike.hrZone(state.hr);
+  return `<section class="group"><h2>Heart rate</h2>
+      ${numField('Age', 'hr.age', state.hr.age, 'years', 15, 90, 1)}
+      <div class="field"><span>Steady zone</span>
+        <div class="row hr-zone"><button class="btn" data-act="hr-shift" data-v="-5">− 5</button><b id="hrZone">${z ? `${z.low}–${z.high} bpm` : 'Add your age'}</b><button class="btn" data-act="hr-shift" data-v="5">+ 5</button></div>
+        <small>Starts at 65–77% of your estimated max (208 − 0.7 × age), where you can just talk in full sentences. After each climb, your answer to “Could you talk in full sentences?” nudges it 5 beats.</small></div>
+      <div class="field"><span>Armband</span><div id="hrStatus">${hrStatusHTML()}</div>
+        <small>Any Bluetooth heart-rate armband, like the Polar Verity Sense, in Chrome on Android. Put it on, then connect here or on the climb screen.</small></div>
     </section>`;
 }
+
+function hrStatusHTML() {
+  if (!Hr.supported()) return '<p class="note">This browser can’t connect to an armband. Chrome on Android can.</p>';
+  if (!Hr.connected()) return '<button class="btn wide" data-act="hr-connect">♥ Connect armband</button>';
+  const b = Hr.current();
+  return `<p class="note">Connected: <b>${esc(Hr.deviceName())}</b>${b ? ` · ♥ <b>${b}</b> bpm` : ''}</p><button class="btn small" data-act="hr-off">Disconnect</button>`;
+}
+
+// Live heart rate on the climb screen and in Settings.
+Hr.onChange(() => { hrUI(); const s = $('#hrStatus'); if (s) s.innerHTML = hrStatusHTML(); });
 
 // "5 lifts and 1 cardio session"
 const historyText = (lifts, sessions) => `${lifts} lift${lifts === 1 ? '' : 's'} and ${sessions} cardio session${sessions === 1 ? '' : 's'}`;
@@ -661,9 +725,10 @@ function settingsHTML() {
 
     <section class="group"><h2>Cardio</h2>
       <div class="seg">
+        <button data-act="cardio" data-v="stairs" aria-pressed="${bike && mach().key === 'stairs'}">Stairs</button>
         <button data-act="cardio" data-v="elliptical" aria-pressed="${bike && mach().key === 'elliptical'}">Elliptical</button>
         <button data-act="cardio" data-v="bike" aria-pressed="${bike && mach().key === 'bike'}">Bike</button>
-        <button data-act="cardio" data-v="run" aria-pressed="${!bike}">Treadmill run</button>
+        <button data-act="cardio" data-v="run" aria-pressed="${!bike}">Run</button>
       </div>
       <p class="note">Each plan keeps its own stage and history, so you can switch back any time.</p>
     </section>
@@ -740,6 +805,7 @@ function settingsHTML() {
       <div class="field"><span>Rest between sets</span>
         <div class="seg">${Lift.REST_CHOICES.map(v => `<button data-act="set-num" data-path="lift.rest" data-v="${v}" aria-pressed="${Lift.mainRest(state) === v}">${v} s</button>`).join('')}</div>
         <small>For the 3-set exercises. The 2-set ones rest 60 s, or 45 s if you pick 45. Leg press, rows and split squats always get at least 90 s. Skip rest any time.</small></div>
+      ${toggleHTML('lift.balanceOn', 'Balance holds in rests', 'One foot for 30 s in the rests between upper-body sets, for your ankles on rough ground')}
       ${toggleHTML('lift.hipCare', 'Go easy on my outer hip', 'Leaves out the leg push-out machine and the figure-4 stretch. Turn it off once your hip has settled.')}
       ${Object.keys(state.lift.swaps).length ? `<button class="btn wide" data-act="swaps-reset">Undo my exercise swaps (${Object.keys(state.lift.swaps).length})</button>` : ''}
       <button class="btn wide" data-act="plank-redo">${state.lift.plankDue ? 'Side plank test is due next lift' : 'Side plank test next lift'}</button>
@@ -811,6 +877,7 @@ function workoutHTML() {
     <div class="wk-main">
       <div class="wk-phase" id="wkPhase">Warm up</div>
       <div class="wk-target" id="wkTarget"></div>
+      <div class="wk-hr" id="wkHr" ${wk.hr ? '' : 'hidden'}></div>
       <div class="wk-clock" id="wkClock"></div>
       <div class="wk-hint" id="wkHint"></div>
       <div class="wk-next" id="wkNext"></div>
@@ -828,6 +895,7 @@ function workoutHTML() {
 function segHint(seg) {
   if (wk?.mode === 'bike') {
     const z = Bike.zoneOf(seg.type);
+    if (wk.zone && seg.type === 'steady') return `${wk.power ? `Start at <b>level ${wk.power}</b>, then change` : 'Pick a level and change'} it to stay in your zone. ${mach().zones.steady.talk}`;
     if (wk.setup && seg.type === 'steady') return wk.unit === 'level'
       ? 'Find your steady level: <b>breathing harder, still talking in short sentences</b>' + (mach().rpm ? `,${mach().rpm}` : '') + '. Remember the level.'
       : 'Find your steady effort: <b>breathing harder, still talking in short sentences</b>. Note the watts you settle on.';
@@ -852,6 +920,7 @@ async function startWorkout(c) {
   const w = new Workout(segs, { scale: TIME_SCALE });
   wk = {
     w, mode: c.bike ? 'bike' : 'run', stage: c.prog.stage, segs, power: c.power || null, unit: c.unit || null, setup: !!c.setup,
+    zone: c.zone || null, hr: c.bike && mach().hr ? newHr() : null,
     startedAt: Date.now(), maxPain: 0, where: new Set(), endedForPain: false, col: -1, clock: '', snapAt: 0, timer: null,
   };
   w.on('cue', onCue);
@@ -859,6 +928,7 @@ async function startWorkout(c) {
   w.on('done', () => finishWorkout(true));
   showScreen(workoutHTML());
   requestWakeLock();
+  if (wk.hr) { hrUI(); Hr.reconnect(); }
   history.pushState({ wk: 1 }, '');
   try { await Promise.race([audio.unlock(), new Promise(r => setTimeout(r, 1500))]); } catch {}
   if (!wk || wk.w !== w) return;
@@ -872,17 +942,73 @@ function loop() {
   wk.w.tick();
   if (!wk) return;
   updateWorkoutUI();
+  hrTick();
   if (Date.now() - wk.snapAt > 5000) {
     wk.snapAt = Date.now();
     store.saveActive(snapshot());
   }
 }
 
+// ---- heart rate (Dec 19) ----
+const newHr = () => ({ sum: 0, sec: 0, ssum: 0, ssec: 0, inSec: 0, max: 0, last: Date.now(), hi: 0, lo: 0, cueAt: 0 });
+
+// Under the big target: your heart rate now, or a button to connect.
+function hrUI() {
+  const el = $('#wkHr');
+  if (!el || !wk?.hr) return;
+  const bpm = Hr.current(), z = wk.zone;
+  const steady = wk.segs[Math.min(wk.w.idx, wk.segs.length - 1)]?.type === 'steady';
+  let key, html;
+  if (!Hr.supported()) { key = 'na'; html = '<small>No armband on this phone: go by the talk test.</small>'; }
+  else if (!Hr.connected()) { key = 'off'; html = '<button class="btn wk-hrbtn" data-act="hr-connect">♥ Connect armband</button>'; }
+  else if (!bpm) { key = 'wait'; html = '<span class="wk-bpm">♥ …</span><small>Waiting for your heart rate</small>'; }
+  else {
+    const where = !z || !steady ? '' : bpm > z.high ? 'high' : bpm < z.low ? 'low' : 'in';
+    key = `${bpm}|${where}`;
+    const say = { in: `In your zone · ${z?.low}–${z?.high}`, high: 'Above your zone · drop a level', low: 'Below your zone · up a level', '': 'bpm' }[where];
+    html = `<span class="wk-bpm" data-z="${where}">♥ ${bpm}</span><small>${say}</small>`;
+  }
+  if (el.dataset.k !== key) { el.dataset.k = key; el.innerHTML = html; }
+}
+
+// Once a second: averages for the check-in, and a nudge if you drift out of
+// your zone in the steady part (after 90 s, when your heart rate has
+// settled; too high for 20 s or too low for 40 s; at most once a minute).
+function hrTick() {
+  const h = wk?.hr;
+  if (!h) return;
+  const now = Date.now(), dt = (now - h.last) / 1000;
+  if (dt < 1) return;
+  h.last = now;
+  hrUI();
+  const w = wk.w, bpm = Hr.current();
+  if (!bpm || w.paused || !w.running || dt > 5) return;
+  const i = Math.min(w.idx, wk.segs.length - 1);
+  h.sum += bpm * dt; h.sec += dt; h.max = Math.max(h.max, bpm);
+  if (wk.segs[i].type !== 'steady') { h.hi = h.lo = 0; return; }
+  h.ssum += bpm * dt; h.ssec += dt;
+  const z = wk.zone;
+  if (!z) return;
+  if (bpm >= z.low && bpm <= z.high) h.inSec += dt;
+  if ((w.pos - w.bounds[i]) / 1000 < 90) return;
+  h.hi = bpm > z.high ? h.hi + dt : 0;
+  h.lo = bpm < z.low ? h.lo + dt : 0;
+  if (now - h.cueAt < 60000 || (h.hi < 20 && h.lo < 40)) return;
+  audio.say(h.hi >= 20 ? 'hrhigh' : 'hrlow');
+  audio.vibrate([200, 100, 200]);
+  h.cueAt = now; h.hi = h.lo = 0;
+}
+
+const hrSummary = (h, z) => (h && h.sec >= 30 ? {
+  avg: Math.round(h.sum / h.sec), steady: h.ssec >= 30 ? Math.round(h.ssum / h.ssec) : null, max: Math.round(h.max),
+  inPct: z && h.ssec >= 30 ? Math.round(h.inSec / h.ssec * 100) : null, armband: true,
+} : null);
+
 function snapshot() {
   const w = wk.w;
   return {
     kind: 'workout', mode: wk.mode, stage: wk.stage, segs: wk.segs, power: wk.power, unit: wk.unit, setup: wk.setup, startedAt: wk.startedAt,
-    spent: { ...w.spent }, byType: { ...w.byType }, pos: w.pos, maxPain: wk.maxPain, where: [...wk.where],
+    spent: { ...w.spent }, byType: { ...w.byType }, pos: w.pos, maxPain: wk.maxPain, where: [...wk.where], hr: wk.hr, zone: wk.zone,
   };
 }
 
@@ -1019,6 +1145,9 @@ function bikeDraftFrom(x) {
     power: x.power || null,
     setup: !!x.setup,
     setPower: null,
+    hr: hrSummary(x.hr, x.zone),
+    zone: x.zone ? { low: x.zone.low, high: x.zone.high } : null,
+    floors: null,
     unit: x.unit || bunit(),
     watts: (x.unit || bunit()) === 'watts',
     units: units(),
@@ -1035,7 +1164,7 @@ function finishWorkout(natural) {
   clearInterval(wk.timer);
   audio.metroStop();
   releaseWakeLock();
-  const x = { stage: wk.stage, segs: wk.segs, startedAt: wk.startedAt, spent: w.spent, byType: w.byType, power: wk.power, unit: wk.unit, setup: wk.setup, maxPain: wk.maxPain, where: [...wk.where], endedForPain: wk.endedForPain };
+  const x = { stage: wk.stage, segs: wk.segs, startedAt: wk.startedAt, spent: w.spent, byType: w.byType, power: wk.power, unit: wk.unit, setup: wk.setup, maxPain: wk.maxPain, where: [...wk.where], endedForPain: wk.endedForPain, hr: wk.hr, zone: wk.zone };
   draft = wk.mode === 'bike' ? bikeDraftFrom(x) : draftFrom(x);
   wk = null;
   store.saveActive({ kind: 'draft', startedAt: draft.at, draft });
@@ -1130,7 +1259,11 @@ function bikeCheckinHTML() {
   const p = d.setPower || d.power;
   const kcal = d.kcalBike ?? Bike.bikeKcal(d.byType, unit === 'watts' ? p : null, d.weight, d.units, d.machine);
   const m = machOf(d);
-  const needW = d.setup && !!U;
+  // The StairMaster asks for the level every time: your next climb starts there.
+  const needW = (d.setup || m.hr) && !!U;
+  const eff = m.hr
+    ? { h: 'Could you talk in full sentences?', easy: ['Easily', 'Could have climbed harder'], ok: ['Just', 'Full sentences, breathing hard'], hard: ['No', 'Only a few words at a time'] }
+    : { h: 'How did the targets feel?', easy: ['Easy', 'Could have pushed harder'], ok: ['About right', 'Hard but doable'], hard: ['Hard', 'Struggled to hold them'] };
   return `<div class="ci">
     <header class="ci-head">
       <span class="eyebrow">${m.label} · stage ${d.stage} · ${fmtTime(d.at)}</span>
@@ -1139,14 +1272,23 @@ function bikeCheckinHTML() {
         <div><dt>Time</dt><dd>${Math.round(d.totalSec / 60)}<small>min</small></dd></div>
         <div><dt>Working</dt><dd>${fmtMins(Math.round(d.workSec / 6) * 6)}<small>min</small></dd></div>
         <div><dt>Burn</dt><dd id="ciK">${kcal}<small>kcal</small></dd></div>
-        ${steadyStat(p, unit)}
+        ${m.hr ? '' : steadyStat(p, unit)}
       </dl>
       ${d.completed ? '' : '<p class="note warn" style="margin:14px 0 0">You stopped short, so this one can’t count as green. That’s fine.</p>'}
     </header>
 
-    ${needW ? `<section class="q"><h2>Your steady ${unit === 'level' ? 'level' : 'watts'}</h2>
-      <p class="note">${unit === 'level' ? m.levelNote : m.wattsNote} Every target from now on is set from this.</p>
-      <div class="inp ci-w"><input id="ciW" type="number" inputmode="numeric" min="${U.min}" max="${U.max}" step="${U.step}" placeholder="${unit === 'level' ? 'e.g. 11' : m.wattsEg}" value="${d.setPower ?? ''}"><em>${unit === 'level' ? 'level' : 'W'}</em></div>
+    ${needW ? `<section class="q"><h2>${m.hr ? 'Level you climbed at' : `Your steady ${unit === 'level' ? 'level' : 'watts'}`}</h2>
+      <p class="note">${unit === 'level' ? m.levelNote : m.wattsNote}${m.hr ? '' : ' Every target from now on is set from this.'}</p>
+      <div class="inp ci-w"><input id="ciW" type="number" inputmode="numeric" min="${U.min}" max="${U.max}" step="${U.step}" placeholder="${unit === 'level' ? 'e.g. 11' : m.wattsEg}" value="${d.setPower ?? (m.hr ? d.power ?? '' : '')}"><em>${unit === 'level' ? 'level' : 'W'}</em></div>
+    </section>` : ''}
+
+    ${m.hr ? `<section class="q"><h2>Floors climbed</h2>
+      <p class="note">From the StairMaster’s screen at the end. With your heart rate, it shows your climbing fitness.</p>
+      <div class="inp ci-w"><input id="ciFloors" type="number" inputmode="numeric" min="1" max="400" step="1" placeholder="e.g. 45" value="${d.floors ?? ''}"><em>floors</em></div>
+    </section>
+    <section class="q"><h2>Average heart rate</h2>
+      <p class="note">${d.hr?.armband ? `From your armband${d.hr.inPct !== null ? `: ${d.hr.inPct}% of the steady climb in your zone` : ''}, highest ${d.hr.max}.` : 'From your armband or watch. Leave it blank if you don’t have one yet.'}</p>
+      <div class="inp ci-w"><input id="ciHr" type="number" inputmode="numeric" min="60" max="220" step="1" placeholder="e.g. 125" value="${d.hr?.avg ?? ''}"><em>bpm</em></div>
     </section>` : ''}
 
     <section class="q"><h2>Calories on the ${m.lc}’s screen <small>optional</small></h2>
@@ -1167,11 +1309,9 @@ function bikeCheckinHTML() {
       </div>
     </section>
 
-    <section class="q"><h2>How did the targets feel?</h2>
+    <section class="q"><h2>${eff.h}</h2>
       <div class="choices">
-        <button class="choice" data-act="ci-effort" data-v="easy" aria-pressed="${d.effort === 'easy'}"><b>Easy</b><small>Could have pushed harder</small></button>
-        <button class="choice" data-act="ci-effort" data-v="ok" aria-pressed="${d.effort === 'ok'}"><b>About right</b><small>Hard but doable</small></button>
-        <button class="choice" data-act="ci-effort" data-v="hard" aria-pressed="${d.effort === 'hard'}"><b>Hard</b><small>Struggled to hold them</small></button>
+${['easy', 'ok', 'hard'].map(v => `        <button class="choice" data-act="ci-effort" data-v="${v}" aria-pressed="${d.effort === v}"><b>${eff[v][0]}</b><small>${eff[v][1]}</small></button>`).join('\n')}
       </div>
     </section>
 
@@ -1196,26 +1336,30 @@ function bikeResultHTML(s, before) {
     if (after.goal && !before.goal) body = `If tomorrow morning feels normal, that’s your second green ${m.noun} at stage ${top}. <b>Goal reached.</b>`;
     else if (after.stage > before.stage) body = `If you feel normal tomorrow morning, you move up to <b>Stage ${after.stage}: ${esc(Bike.bikeStage(after.stage, m.key).name)}</b>.`;
     else body = 'Pain-free and on target. Tomorrow morning’s check-in confirms it, then one more green moves you up.';
-    if (s.setPower) body += ` Your ${STEADY_WORD[unit]} is set at <b>${fmtP(s.setPower, unit)}</b>.`;
+    if (s.setPower) body += m.hr ? ` Your next ${m.noun} starts at <b>${fmtP(s.setPower, unit)}</b>.` : ` Your ${STEADY_WORD[unit]} is set at <b>${fmtP(s.setPower, unit)}</b>.`;
     else if (after.power && before.power && after.power > before.power) body += ` It felt easy, so your ${STEADY_WORD[unit]} goes up to <b>${fmtP(after.power, unit)}</b> once that’s confirmed.`;
   } else if (c === 'amber') {
     title = 'Amber';
-    const why = !s.completed ? `You stopped short of the full ${m.noun}. ` : s.pain >= 3 ? `Pain reached ${s.pain}/10. ` : s.effort === 'hard' ? 'The targets felt hard. ' : '';
+    const why = !s.completed ? `You stopped short of the full ${m.noun}. ` : s.pain >= 3 ? `Pain reached ${s.pain}/10. ` : s.effort === 'hard' ? (m.hr ? 'You couldn’t talk in full sentences. ' : 'The targets felt hard. ') : '';
     body = `${why}You’ll repeat Stage ${s.stage} next time.${s.effort === 'hard' && !s.setPower && Bike.UNITS[unit] ? ` Your targets ease off ${unit === 'level' ? 'one level' : '5 W'} once tomorrow’s check is in.` : ''} That’s the plan working, not a setback.`;
-    if (s.setPower) body += ` Your ${STEADY_WORD[unit]} is set at <b>${fmtP(s.setPower, unit)}</b>.`;
+    if (s.setPower) body += m.hr ? ` Your next ${m.noun} starts at <b>${fmtP(s.setPower, unit)}</b>.` : ` Your ${STEADY_WORD[unit]} is set at <b>${fmtP(s.setPower, unit)}</b>.`;
   } else {
     title = 'Red';
     body = `Take 2 days off the ${m.lc}. Walking is fine. Your next ${m.noun} drops back to <b>Stage ${Math.max(1, s.stage - 1)}</b>. If the pain lasts more than a few days or gets worse, get it checked by a physio.`;
   }
   const p = s.setPower || s.power;
+  if (s.zoneMoved) { const z = Bike.hrZone(state.hr); body += ` Your heart-rate zone moves ${s.zoneMoved > 0 ? 'up' : 'down'} to <b>${z.low}–${z.high}</b>.`; }
+  const fpb = m.hr ? Bike.floorsPerBeats(s) : null;
+  if (fpb !== null) body += ` Climbing fitness: <b>${fpb}</b> floors per 1,000 heartbeats.`;
   return `<div class="result ${c}">
     <div class="orb"></div>
     <span class="eyebrow">${m.label} · stage ${s.stage} logged</span>
     <h1>${title}</h1>
     <p>${body}</p>
     <dl class="stats">
-      <div><dt>Working</dt><dd>${fmtMins(Math.round(s.workSec / 6) * 6)}<small>min</small></dd></div>
-      <div><dt>Burn</dt><dd>${s.kcal}<small>kcal</small></dd></div>
+      ${m.hr ? `<div><dt>Floors</dt><dd>${s.floors ?? '–'}</dd></div><div><dt>Heart</dt><dd>${s.hr?.avg ?? '–'}<small>${s.hr?.avg ? 'bpm' : ''}</small></dd></div>`
+        : `<div><dt>Working</dt><dd>${fmtMins(Math.round(s.workSec / 6) * 6)}<small>min</small></dd></div>
+      <div><dt>Burn</dt><dd>${s.kcal}<small>kcal</small></dd></div>`}
       <div><dt>Pain</dt><dd>${s.pain}<small>/10</small></dd></div>
       ${steadyStat(p, unit)}
     </dl>
@@ -1698,7 +1842,7 @@ function liftHTML() {
   const ex = item.ex, e = EX[ex], t = ls.targets[ex] || {};
   ls.cur ||= setDefaults(ex);
   const [lo, hi] = e.reps;
-  const range = e.kind === 'carry' ? '30–40 m each hand' : `${lo}–${hi} reps${e.perSide ? ' each side' : ''}`;
+  const range = e.kind === 'carry' ? '30–40 m each hand' : `${lo}–${hi} reps${e.perSide ? ' each side' : ''}${e.tempo ? `, ${e.tempo}` : ''}`;
   const extraTrip = e.kind === 'carry' && ls.weak ? ` + 1 extra trip with the weight in your ${ls.weak === 'left' ? 'right' : 'left'} hand` : '';
   let tgt;
   if (t.setup && e.kind === 'carry') tgt = `<b>Setup:</b> pick a dumbbell you can carry 30–40 m standing tall, without leaning. ${b.sets} trips each hand${extraTrip}.`;
@@ -1776,6 +1920,10 @@ function askOptional() {
 function startRest(sec) {
   if (!sec) return showLift();
   restT = { end: Date.now() + sec * 1000 / TIME_SCALE, beeped: false };
+  if (state.lift.balanceOn && sec < Lift.BIG_REST && BALANCE_OK.has(curItem().item.ex)) {
+    ls.bal = (ls.bal || 0) + 1;
+    restT.side = ls.bal % 2 ? 'left' : 'right';
+  }
   ls.phase = 'rest';
   showScreen(restHTML());
 }
@@ -1787,7 +1935,7 @@ function restLeft() { return (restT.end - Date.now()) * TIME_SCALE; }
 function restUseHTML(ex, b) {
   const e = EX[ex], t = ls.targets[ex] || {};
   const [lo, hi] = e.reps;
-  const range = e.kind === 'carry' ? `${b.sets} trips each hand` : `${lo}–${hi} reps${e.perSide ? ' each side' : ''}`;
+  const range = e.kind === 'carry' ? `${b.sets} trips each hand` : `${lo}–${hi} reps${e.perSide ? ' each side' : ''}${e.tempo ? `, ${e.tempo}` : ''}`;
   if (e.kind === 'reps') return `<div class="rest-use"><span class="eyebrow">Do</span><b>${range}</b></div>`;
   const w = setDefaults(ex).w;
   if (w === null || w === undefined) {
@@ -1799,6 +1947,17 @@ function restUseHTML(ex, b) {
     : { up, best: up, down: dn }[t.change] || '';
   const wt = w === 0 && !isLevel(ex) && e.dir !== -1 ? 'Bodyweight' : `${fmtW(ex, w)}${e.dir === -1 && !isLevel(ex) ? ' of help' : ''}`;
   return `<div class="rest-use"><span class="eyebrow">Use</span><b>${wt}${arrow}</b><small>× ${range}</small></div>`;
+}
+
+// Dec 19: a balance hold in the rests before upper-body sets, for your
+// ankles on rough ground in May. Sides take turns, left first. In a 2014
+// review of injury-prevention trials (Lauersen, BJSM), balance training
+// cut injuries by about 45%.
+const BAL_LEVELS = ['eyes open', 'eyes closed', 'on a folded mat', 'on a folded mat, eyes closed'];
+function balanceHTML(side) {
+  const lvl = Math.max(1, Math.min(BAL_LEVELS.length, state.lift.balance || 1));
+  return `<div class="rest-bal"><p><span class="eyebrow">While you rest</span> Stand on your <b>${side}</b> foot, 30 s, ${BAL_LEVELS[lvl - 1]}</p>
+    <div class="rest-bal-k">${lvl > 1 ? '<button class="btn ghost small" data-act="bal-up" data-v="-1">Easier</button>' : ''}${lvl < BAL_LEVELS.length ? '<button class="btn ghost small" data-act="bal-up" data-v="1">Too easy? Harder</button>' : ''}</div></div>`;
 }
 
 function restHTML() {
@@ -1814,6 +1973,7 @@ function restHTML() {
         ? `Next exercise: <b>${esc(exName(item.ex))}</b> · ${b.sets} sets${b.same ? `<br>${esc(b.same)}` : ''}`
         : `Next: <b>${esc(exName(item.ex))}</b> · set ${ls.ptr.r + 1} of ${b.sets}`}</p>
       ${restUseHTML(item.ex, b)}
+      ${restT?.side ? balanceHTML(restT.side) : ''}
       <div class="row"><button class="btn" data-act="rest-add">+15 s</button><button class="btn primary" data-act="rest-skip">Skip rest</button></div>
     </div>
   </div>`;
@@ -2175,6 +2335,7 @@ function commitBind(el, save = true) {
   v /= Number(el.dataset.scale) || 1;
   setPath(state, el.dataset.bind, v);
   if (el.dataset.out) $('#' + el.dataset.out).textContent = `${Math.round(v * 100)}%`;
+  if (el.dataset.bind === 'hr.age' && $('#hrZone')) { const z = Bike.hrZone(state.hr); $('#hrZone').textContent = z ? `${z.low}–${z.high} bpm` : 'Add your age'; }
   if (save) persist();
 }
 
@@ -2320,7 +2481,7 @@ const actions = {
     if (!a) return render();
     if (a.kind === 'draft') draft = a.draft;
     else {
-      const x = { stage: a.stage, segs: a.segs, startedAt: a.startedAt, spent: a.spent, byType: a.byType, power: a.power, unit: a.unit, setup: a.setup, maxPain: a.maxPain, where: a.where, endedForPain: false };
+      const x = { stage: a.stage, segs: a.segs, startedAt: a.startedAt, spent: a.spent, byType: a.byType, power: a.power, unit: a.unit, setup: a.setup, maxPain: a.maxPain, where: a.where, endedForPain: false, hr: a.hr, zone: a.zone };
       draft = a.mode === 'bike' ? bikeDraftFrom(x) : draftFrom(x);
       store.saveActive({ kind: 'draft', startedAt: draft.at, draft });
     }
@@ -2412,6 +2573,32 @@ const actions = {
     el.setAttribute('aria-pressed', draft[k]);
   },
 
+  async 'hr-connect'() {
+    try {
+      const name = await Hr.connect();
+      toast(`Connected: <b>${esc(name)}</b>`);
+    } catch (e) {
+      if (e?.name !== 'NotFoundError') toast('Couldn’t connect. Is the armband on and awake?');
+    }
+    hrUI();
+  },
+
+  'hr-off'() { Hr.disconnect(); },
+
+  'hr-shift'(el) {
+    if (!Bike.hrZone(state.hr)) return toast('Add your age first');
+    state.hr.shift = Math.max(-Bike.HR_SHIFT_MAX, Math.min(Bike.HR_SHIFT_MAX, (state.hr.shift || 0) + Number(el.dataset.v)));
+    persist();
+    const z = Bike.hrZone(state.hr);
+    $('#hrZone').textContent = `${z.low}–${z.high} bpm`;
+  },
+
+  'bal-up'(el) {
+    state.lift.balance = Math.max(1, Math.min(BAL_LEVELS.length, (state.lift.balance || 1) + Number(el.dataset.v)));
+    persist();
+    if (restT) showScreen(restHTML());
+  },
+
   'ci-effort'(el) {
     draft.effort = el.dataset.v;
     $$('[data-act=ci-effort]').forEach(b => b.setAttribute('aria-pressed', b === el));
@@ -2424,10 +2611,29 @@ const actions = {
     if (!d.effort) return toast('Pick how hard it felt');
     if (d.mode === 'bike') {
       const unit = Bike.sessionUnit(d), U = Bike.UNITS[unit];
-      if (d.setup && U) {
-        const v = Number($('#ciW').value);
-        if (!(v >= U.min && v <= U.max)) return toast(unit === 'level' ? `Enter the level you used, ${U.min} to ${U.max}` : `Enter the steady watts you held, ${U.min} to ${U.max}`);
-        d.setPower = Math.round(v);
+      const wIn = $('#ciW');
+      if (wIn && U) {
+        const v = Number(wIn.value);
+        // After the setup climb the StairMaster's level is optional.
+        if (wIn.value === '' && !d.setup) d.setPower = null;
+        else if (!(v >= U.min && v <= U.max)) return toast(unit === 'level' ? `Enter the level you used, ${U.min} to ${U.max}` : `Enter the steady watts you held, ${U.min} to ${U.max}`);
+        else d.setPower = Math.round(v);
+      }
+      if (machOf(d).hr) {
+        const f = $('#ciFloors').value, h = $('#ciHr').value;
+        if (f !== '' && !(+f >= 1 && +f <= 400)) return toast('Floors should be 1 to 400, or leave it blank');
+        if (h !== '' && !(+h >= 60 && +h <= 220)) return toast('Heart rate should be 60 to 220, or leave it blank');
+        d.floors = f === '' ? null : Math.round(+f);
+        if (h === '') d.hr = d.hr?.armband ? d.hr : null;
+        else if (Math.round(+h) !== d.hr?.avg) d.hr = { ...(d.hr || {}), avg: Math.round(+h), typed: true };
+        // The talk test steers your zone: in it and chatting easily, up 5 beats;
+        // in it and unable to talk in full sentences, down 5.
+        const z = d.zone, hv = d.hr?.steady ?? d.hr?.avg;
+        if (z && hv && hv >= z.low - 5 && hv <= z.high + 5 && d.effort !== 'ok') {
+          const was = state.hr.shift || 0;
+          const to = Math.max(-Bike.HR_SHIFT_MAX, Math.min(Bike.HR_SHIFT_MAX, was + (d.effort === 'easy' ? 5 : -5)));
+          if (to !== was) { state.hr.shift = to; d.zoneMoved = to - was; }
+        }
       }
       const calIn = $('#ciCal').value;
       const cal = calIn === '' ? null : Math.round(Number(calIn));

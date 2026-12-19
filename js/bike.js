@@ -64,6 +64,7 @@ export const ELLIPTICAL_ZONES = {
 // a 4-min warm-up, a 2-min cool-down, no easy minute after the last hard one,
 // and a goal of 8 hard minutes rather than Hood's 10. After the goal you keep
 // getting fitter through the watts, which climb as sessions feel easy.
+// Dec 19: cardio is 15 minutes at most now, so longer stages are trimmed.
 const ivl = (n, easy) => rep(n, [H, 1], [E, easy]).slice(0, -1);
 export const ELLIPTICAL_STAGES = [
   { n: 1, name: '12 min steady', main: [[S, 12]] },
@@ -72,6 +73,22 @@ export const ELLIPTICAL_STAGES = [
   { n: 4, name: '6 × (1 hard / 1½ easy)', main: ivl(6, 1.5), milestone: 'Shorter breaks' },
   { n: 5, name: '7 × (1 hard / 1 easy)', main: ivl(7, 1) },
   { n: 6, name: '8 × (1 hard / 1 easy)', main: ivl(8, 1), milestone: 'The goal' },
+];
+
+// The StairMaster (Dec 19): for May's 8-hour orienteering, climbing at an easy,
+// all-day heart rate. 15 minutes at most: 2 easy, the steady climb, 1 easy.
+// It builds from 8 steady minutes so your Achilles get used to it. After the
+// goal, fitness shows as more floors at the same heart rate. Calorie rates:
+// the Compendium has stair-climbing machines at 9.0 METs in general; an easy,
+// talk-in-sentences pace is lower, so 7 for steady and 4 for easy.
+export const STAIR_ZONES = {
+  easy: { label: 'Easy', pct: 0.6, met: 4, talk: 'Slow, easy steps.' },
+  steady: { label: 'Steady', pct: 1, met: 7, talk: 'You can just talk in full sentences.' },
+};
+export const STAIR_STAGES = [
+  { n: 1, name: '8 min steady climb', main: [[S, 8]] },
+  { n: 2, name: '10 min steady climb', main: [[S, 10]] },
+  { n: 3, name: '12 min steady climb', main: [[S, 12]], milestone: 'The goal' },
 ];
 
 // Everything that differs between the machines. Each keeps its own stage,
@@ -100,13 +117,13 @@ export const MACHINES = {
   elliptical: {
     key: 'elliptical', name: 'Elliptical', lc: 'elliptical', label: 'Elliptical', noun: 'session', nouns: 'sessions', Nouns: 'Sessions', doing: 'Working',
     stages: ELLIPTICAL_STAGES, zones: ELLIPTICAL_ZONES, shown: ['easy', 'steady', 'hard'],
-    warm: 4, cool: 2, maxMin: 21,
+    warm: 4, cool: 2, maxMin: 15,
     clips: { warm: 'ewarm', cool: 'ecool', easy: 'eeasy' },
     rpm: '', ease: 'Drop the level and go easy.', easeShort: 'Go easy',
     form: 'Stand tall, hips level, feet flat on the pedals. If your hip goes past 3 out of 10, ease off.',
     goal: 'Two green sessions of 8 hard minutes',
     keepGoing: 'Keep doing stage 6 two or three times a week, with a day in between, and your watts keep climbing.',
-    planNote: 'Every session is 21 minutes or less: a 4-minute easy warm-up, the work, and a 2-minute cool-down. Leave a day between interval sessions. You move up after 2 green sessions in a row, repeat on amber, and drop back one on red. Once you reach the goal, the watts keep going up instead of the time.',
+    planNote: 'Every session is 15 minutes or less: an easy warm-up, the work, and a 2-minute cool-down. Longer stages are cut to fit. Leave a day between interval sessions. You move up after 2 green sessions in a row, repeat on amber, and drop back one on red. Once you reach the goal, the watts keep going up instead of the time.',
     levelHelp: 'Easy is 4 levels below your steady level, hard 4 above. Levels differ between machines, so try to use the same one.',
     feelHelp: 'No numbers: easy = chatty, steady = short sentences, hard = a big minute.',
     levelNote: 'The level you used in the steady part.',
@@ -118,16 +135,34 @@ export const MACHINES = {
     wattsNote: 'The watts you held in the steady part, from the elliptical’s screen.',
     wattsEg: 'e.g. 150',
   },
+  stairs: {
+    key: 'stairs', name: 'StairMaster', lc: 'StairMaster', label: 'Stairs', noun: 'climb', nouns: 'climbs', Nouns: 'Climbs', doing: 'Climbing',
+    stages: STAIR_STAGES, zones: STAIR_ZONES, shown: ['easy', 'steady'], units: ['level', 'feel'], hr: true,
+    warm: 2, cool: 1, maxMin: 15,
+    clips: { warm: 'swarm', cool: 'scool', easy: 'eeasy' },
+    rpm: '', ease: 'Drop a level and slow down.', easeShort: 'Go easy',
+    form: 'Whole foot on each step, not just your toes: easier on your Achilles. Stand tall, hands resting lightly on the rails.',
+    goal: 'Two green 12-minute climbs',
+    keepGoing: 'Keep climbing 12 minutes in your heart-rate zone. As you get fitter you climb more floors at the same heart rate.',
+    planNote: 'Every climb is 15 minutes or less: 2 minutes easy, the steady climb in your heart-rate zone, then 1 minute easy. You move up after 2 green climbs in a row, repeat on amber, and drop back one on red. After the goal, getting fitter shows as more floors at the same heart rate.',
+    levelHelp: 'Your heart rate sets the pace: change the level to stay in your zone. The level is only where each climb starts. Levels differ between machines, so try to use the same one.',
+    feelHelp: 'No numbers: steady = you can just talk in full sentences.',
+    levelNote: 'The level you spent most of the steady part on. Your next climb starts there.',
+    notesHint: 'Machine number, Achilles fine…',
+    liftOnly: 'Starts with 5 min easy on a cardio machine or a brisk treadmill walk.',
+    calNote: 'Optional. Leave it blank and the app estimates.',
+    wattsHelp: '', wattsNote: '', wattsEg: '',
+  },
 };
 export const machineKey = state => (MACHINES[state.bike?.machine] ? state.bike.machine : 'bike');
 export const machineOf = state => MACHINES[machineKey(state)];
 // Each machine has its own unit: your gym's bikes show no watts (unit), the
 // elliptical does (ellUnit, Nov 5: watts unless you pick otherwise).
-export const unitOf = state => {
-  const b = state.bike || {};
-  return machineKey(state) === 'bike' ? b.unit || 'level' : b.ellUnit || 'watts';
-};
-export const unitKey = state => (machineKey(state) === 'bike' ? 'unit' : 'ellUnit');
+// The StairMaster starts each climb from a level (stairUnit) and steers by heart rate.
+const UNIT_KEY = { bike: 'unit', elliptical: 'ellUnit', stairs: 'stairUnit' };
+const UNIT_DEFAULT = { bike: 'level', elliptical: 'watts', stairs: 'level' };
+export const unitKey = state => UNIT_KEY[machineKey(state)];
+export const unitOf = state => (state.bike || {})[unitKey(state)] || UNIT_DEFAULT[machineKey(state)];
 const SETUP_MIN = 5;
 
 export const bikeStage = (n, m = 'bike') => {
@@ -152,6 +187,7 @@ export function bikeSegments(n, m = 'bike', { setup = false, afterLift = false }
     const room = (maxMin - warm - cool) * 60;
     const sum = () => main.reduce((a, s) => a + s.sec, 0);
     while (main.length > 1 && (sum() > room || main.at(-1).type === E)) main.pop();
+    if (main.length === 1 && main[0].sec > room) main[0].sec = Math.max(60, room);
   }
   return [
     { type: 'warmup', zone: E, clip: clips.warm, sec: warm * 60 },
@@ -159,6 +195,36 @@ export function bikeSegments(n, m = 'bike', { setup = false, afterLift = false }
     { type: 'cooldown', zone: E, clip: clips.cool, sec: cool * 60 },
   ];
 }
+
+// What a session really is once it's been cut to fit: '9 min steady',
+// '3 × (1 hard / 2 easy)'. null when nothing was cut.
+const fmtMin = v => (v % 1 ? `${Math.floor(v) || ''}½` : `${v}`);
+export function trimmedName(n, m, segs) {
+  const want = bikeStage(n, m).main.reduce((a, [, min]) => a + min * 60, 0);
+  const main = segs.filter(s => s.type !== 'warmup' && s.type !== 'cooldown');
+  if (main.reduce((a, s) => a + s.sec, 0) >= want) return null;
+  const hard = main.filter(s => s.type === H);
+  if (!hard.length) return `${Math.round(main.reduce((a, s) => a + s.sec, 0) / 60)} min ${MACHINES[m].stages === STAIR_STAGES ? 'steady climb' : 'steady'}`;
+  const gap = main.find(s => s.type === E);
+  return `${hard.length} × (1 hard${gap ? ` / ${fmtMin(gap.sec / 60)} easy` : ''})`;
+}
+
+// Heart rate (Dec 19). Max from age, Tanaka et al. 2001: 208 − 0.7 × age.
+// The steady zone is 65–77% of it, where you can just talk in full sentences:
+// all-day pace for a long orienteering event. Your talk test after each climb
+// moves it in 5-beat steps (shift).
+export function hrZone(hr) {
+  if (!(hr?.age >= 15 && hr.age <= 90)) return null;
+  const max = Math.round(208 - 0.7 * hr.age);
+  const r5 = v => Math.round(v / 5) * 5;
+  const shift = hr.shift || 0;
+  return { max, low: r5(max * 0.65) + shift, high: r5(max * 0.77) + shift };
+}
+export const HR_SHIFT_MAX = 15;
+
+// Climbing fitness: floors per 1,000 heartbeats. It goes up when you climb
+// more at the same heart rate, or the same at a lower one.
+export const floorsPerBeats = s => (s.floors > 0 && s.hr?.avg > 0 && s.totalSec > 0 ? Math.round(s.floors / (s.hr.avg * s.totalSec / 60) * 10000) / 10 : null);
 
 export const zoneOf = type => (type === 'warmup' || type === 'cooldown' ? E : type);
 

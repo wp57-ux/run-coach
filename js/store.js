@@ -24,13 +24,16 @@ export const DEFAULTS = {
   overrides: [],
   // unit = what the bike's targets are in: 'level' (resistance level at
   // 80–90 rpm), 'watts', or 'feel'. overrides = stage or steady value you set by hand.
-  // machine = 'bike' or 'elliptical' (set on load in app.js; sessions record theirs)
+  // machine = 'bike', 'elliptical' or 'stairs' (set on load in app.js; sessions record theirs)
   bike: { unit: 'level', startStage: 1, overrides: [] },
   // strength: next = a day you picked by hand; swaps = your exercise swaps;
   // notes = machine notes; phase2 = null (not offered yet), true or false;
   // rest = seconds between sets of the 3-set exercises; maxMin = your limit
   // for a whole gym visit (ride, primer, lift and stretch)
-  lift: { next: null, swaps: {}, notes: {}, phase2: null, plankDue: false, rest: 45, maxMin: 70 },
+  // balance = how hard the balance holds in rests are (1–4); balanceOn = show them
+  lift: { next: null, swaps: {}, notes: {}, phase2: null, plankDue: false, rest: 45, maxMin: 70, balance: 1, balanceOn: true },
+  // heart rate for the StairMaster: age sets the zone, shift = talk-test nudges (bpm)
+  hr: { age: null, shift: 0 },
   lifts: [],
   planks: [],
 };

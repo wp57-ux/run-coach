@@ -28,8 +28,8 @@ export const EX = {
     why: 'A thicker mid-back and better posture. It pulls your shoulders back and balances all the pressing, which your rotator cuffs need. The pad keeps your low back out of it.',
   },
   legpress: {
-    name: 'Leg press', fig: 'legpress', reps: [10, 15], bigRest: true, back: 'load', safe: 'legext', alts: ['legext'],
-    cue: 'Feet mid-to-high on the plate. Only go as deep as you can without your tailbone curling off the seat.',
+    name: 'Leg press', fig: 'legpress', reps: [10, 15], bigRest: true, back: 'load', safe: 'legext', alts: ['legext'], tempo: '3 s down',
+    cue: 'Feet mid-to-high on the plate. Only go as deep as you can without your tailbone curling off the seat. Lower slowly, about 3 seconds: it builds the strength for long downhills.',
     why: 'Quads and glutes. Strong quads help with front-of-knee pain, one of your running trouble spots.',
   },
   latraise: {
@@ -88,8 +88,8 @@ export const EX = {
     why: 'Mid-back and rear shoulders, for posture and a thicker-looking back.',
   },
   splitsquat: {
-    name: 'Split squat', fig: 'splitsquat', reps: [8, 12], perSide: true, bigRest: true, back: 'load', safe: 'legext', alts: ['legpress'],
-    cue: 'One foot forward, torso tall, hold a rail or dumbbells. Lower your back knee to just above the floor.',
+    name: 'Split squat', fig: 'splitsquat', reps: [8, 12], perSide: true, bigRest: true, back: 'load', safe: 'legext', alts: ['legpress'], tempo: '3 s down',
+    cue: 'One foot forward, torso tall, hold a rail or dumbbells. Lower your back knee to just above the floor, slowly, about 3 seconds.',
     why: 'Each leg works on its own, like in running. Evens out left/right strength and improves balance.',
   },
   hipabd: {
@@ -211,8 +211,8 @@ export const EX = {
     why: 'Hamstrings and glutes through a hip hinge, the same movement that protects your back when you pick things up.',
   },
   bss: {
-    name: 'Bulgarian split squat', fig: 'bss', reps: [8, 12], perSide: true, bigRest: true, back: 'load', safe: 'legext', alts: ['splitsquat'],
-    cue: 'Back foot up on a bench. Torso tall, lower straight down, front knee over your foot. If your outer hip complains, swap back to the split squat.',
+    name: 'Bulgarian split squat', fig: 'bss', reps: [8, 12], perSide: true, bigRest: true, back: 'load', safe: 'legext', alts: ['splitsquat'], tempo: '3 s down',
+    cue: 'Back foot up on a bench. Torso tall, lower straight down slowly, about 3 seconds, front knee over your foot. If your outer hip complains, swap back to the split squat.',
     why: 'Each leg works on its own, like in running. The harder version of the split squat.',
   },
   backext: {
@@ -279,6 +279,10 @@ export const JUMP_NAME = {
   dbrow: 'Row', bss: 'Split squat', backext: 'Back ext', glutebridge: 'Bridge', rdl: 'Deadlift', lyingcurl: 'Leg curl',
   ezcurl: 'EZ-bar curl', cablecurl: 'Cable curl',
 };
+
+// Dec 19: the rests before these upper-body sets get a balance hold (one
+// foot, 30 s), for your ankles on rough ground. Leg days and big rests don't.
+export const BALANCE_OK = new Set(['chestpress', 'pecdeck', 'pushup', 'pulldown', 'shoulderpress', 'latraise', 'facepull', 'assistdip', 'pushdown', 'ezcurl', 'hammercurl', 'cablecurl', 'dbrow', 'backext']);
 
 // Offered after 6 weeks with no red back days.
 // Nov 30: the back extension and Bulgarian split squat are now in the days

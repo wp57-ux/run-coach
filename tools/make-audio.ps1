@@ -44,6 +44,10 @@ $clips = [ordered]@{
   steady    = 'Steady pace.'
   strong    = 'Strong. Pick it up.'
   hard      = 'Hard. Big effort.'
+  swarm     = 'Warm up. Easy steps.'
+  scool     = 'Cool down. Easy steps.'
+  hrhigh    = 'Heart rate is high. Drop a level.'
+  hrlow     = 'Heart rate is low. Up a level.'
 }
 
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
