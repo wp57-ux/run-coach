@@ -35,7 +35,9 @@ const plan = (s, day, st = {}) => L.buildLift(s, { ...L.liftStatus(s, now), ...s
 let s = fresh();
 eq('day A: legs first', exs(plan(s, 'A')), ['legpress', 'csrow', 'chestpress', 'backext', 'latraise']);
 eq('day A rests: rows and leg press 90', plan(s, 'A').blocks.map(b => b.rest), [90, 90, 45, 45, 45]);
-eq('day B: legs first, arms at the end', exs(plan(s, 'B')), ['legcurl', 'pulldown', 'shoulderpress', 'facepull', 'suitcase', 'pushdown', 'cablecurl']);
+eq('day B: legs first, arms at the end (EZ-bar curl)', exs(plan(s, 'B')), ['legcurl', 'pulldown', 'shoulderpress', 'facepull', 'suitcase', 'pushdown', 'ezcurl']);
+eq('the two curls look and read differently', [LD.JUMP_NAME.hammercurl !== LD.JUMP_NAME.ezcurl, LD.EX.hammercurl.fig !== LD.EX.ezcurl.fig, LD.EX.hammercurl.name !== LD.EX.ezcurl.name], [true, true, true]);
+eq('no two exercises on a day share a short name', ['A', 'B', 'C'].map(d => { const n = LD.DAYS[d].list.map(t => LD.JUMP_NAME[t.ex]); return new Set(n).size === n.length; }), [true, true, true]);
 eq('day B arms optional', plan(s, 'B').blocks.map(b => b.optional), [false, false, false, false, false, true, true]);
 eq('trimmed day B drops the arms', exs(L.buildLift(s, { ...L.liftStatus(s, now), day: 'B' }, { day: 'B', trim: true })).length, 5);
 eq('day C: legs first, triceps before biceps', exs(plan(s, 'C')), ['bss', 'dbrow', 'assistdip', 'hipabd', 'pushdown', 'hammercurl']);

@@ -17,7 +17,7 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '23 · Nov 30';
+const APP_VERSION = '24 · Dec 19';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
@@ -36,6 +36,18 @@ if (store.TEST) document.body.classList.add('test');
 // Oct 2026: assisted dips were logged in the push-up boxes before they had
 // their own exercise. Push-up bar notches are small numbers; assist weights aren't.
 for (const s of state.lifts) for (const x of s.sets || []) if (x.ex === 'pushup' && x.w > 25) x.ex = 'assistdip';
+// Dec 19: the "cable curl" on day B is really done with an EZ bar, so those
+// sets move to the EZ-bar curl (once).
+if (!state.lift.dec19) {
+  for (const s of state.lifts) for (const x of s.sets || []) {
+    if (x.ex === 'cablecurl') x.ex = 'ezcurl';
+    if (x.orig === 'cablecurl') x.orig = 'ezcurl';
+  }
+  const sw = state.lift.swaps || {};
+  if (sw.cablecurl) { sw.ezcurl = sw.cablecurl; delete sw.cablecurl; }
+  for (const k of Object.keys(sw)) if (sw[k] === 'cablecurl') sw[k] = 'ezcurl';
+  state.lift.dec19 = true;
+}
 // Oct 30: lateral raises are dumbbell only, so drop any old swap to the machine.
 delete state.lift.swaps.latraise;
 // Oct 30: the bike hurts your outer hip. Elliptical from now on (Settings has the
@@ -1807,17 +1819,44 @@ function restHTML() {
   </div>`;
 }
 
+// Dec 19: with the screen off, the phone pauses the app, so the end-of-rest
+// beeps and "Rest over" never came (or came when you woke the screen). When
+// the screen goes off mid-rest they're queued on the sound clock instead;
+// when it comes back on, whatever hasn't played yet is dropped and the
+// normal timer takes over.
+function queueRestCues() {
+  if (!restT || restT.queued) return;
+  const q = [];
+  if (!restT.beeped && state.audio.beeps) q.push(['beep', audio.schedule('countdown', restT.end - 3000 / TIME_SCALE)]);
+  if (!restT.voiced && state.audio.voice) q.push(['voice', audio.schedule('restover', restT.end + 700 / TIME_SCALE)]);
+  restT.queued = q.filter(([, h]) => h);
+}
+
+function unqueueRestCues() {
+  if (!restT?.queued) return;
+  for (const [kind, h] of restT.queued) {
+    if (Date.now() < h.at) audio.cancel(h);
+    else if (kind === 'beep') restT.beeped = true;
+    else restT.voiced = true;
+  }
+  restT.queued = null;
+}
+
+// A cue already queued on the sound clock plays by itself: don't play it twice.
+const restQueued = kind => !!restT?.queued?.some(([k]) => k === kind);
+
 function restTick() {
   const left = restLeft();
   const c = $('#restClock');
   if (c) c.textContent = fmtClock(left);
   if (!restT.beeped && left <= 3000) {
     restT.beeped = true;
-    audio.countdown();
+    if (!restQueued('beep')) audio.countdown();
   }
   if (left <= 0) {
+    const voiced = restT.voiced || restQueued('voice');
     restT = null;
-    setTimeout(() => audio.say('restover'), 700);
+    if (!voiced) setTimeout(() => audio.say('restover'), 700);
     audio.vibrate([300, 120, 300]);
     showLift();
   }
@@ -3189,6 +3228,7 @@ document.addEventListener('visibilitychange', () => {
     } else if (ls && lsTimer) {
       requestWakeLock();
       audio.resume();
+      unqueueRestCues();
       lsLoop();
     } else if (state.onboarded && !$('#screen').classList.contains('on')) {
       render();
@@ -3197,6 +3237,7 @@ document.addEventListener('visibilitychange', () => {
     store.saveActive(snapshot());
   } else if (ls) {
     saveLs();
+    queueRestCues();
   }
 });
 

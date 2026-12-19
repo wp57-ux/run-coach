@@ -103,8 +103,8 @@ export const EX = {
     why: 'Works the soleus, the deep calf muscle that does much of the work when you run and protects your Achilles.',
   },
   hammercurl: {
-    name: 'Hammer curl', fig: 'hammercurl', reps: [10, 15], alts: ['cablecurl'],
-    cue: 'Palms facing each other, elbows at your sides. No swinging.',
+    name: 'Dumbbell hammer curl', fig: 'hammercurl', reps: [10, 15], alts: ['ezcurl', 'cablecurl'],
+    cue: 'Two dumbbells, thumbs up, palms facing each other the whole way. Elbows pinned at your sides. No swinging.',
     why: 'Biceps, forearms and grip.',
   },
   pushdown: {
@@ -187,8 +187,14 @@ export const EX = {
     cue: 'Lie on your side, bottom knee bent. Lift the top leg slightly behind you, toes pointing forward.',
     why: 'Works the side glute (glute medius), which keeps your knee from caving in when you land.',
   },
+  // Dec 19: what you actually do on day B.
+  ezcurl: {
+    name: 'EZ-bar curl', fig: 'ezcurl', reps: [10, 15], alts: ['hammercurl', 'cablecurl'],
+    cue: 'The zig-zag bar. Hands on the angled grips, palms up. Elbows pinned at your sides. Curl up, squeeze, lower slowly. No swinging.',
+    why: 'Palms up works the biceps themselves, the part that shows. The dumbbell hammer curls on day C work the forearm side, so between them your whole upper arm gets hit.',
+  },
   cablecurl: {
-    name: 'Cable curl', fig: 'hammercurl', reps: [10, 15], alts: ['hammercurl'],
+    name: 'Cable curl', fig: 'ezcurl', reps: [10, 15], alts: ['ezcurl', 'hammercurl'],
     cue: 'Straight bar or two handles on a low cable, palms up, elbows pinned at your sides. Curl up, squeeze, lower slowly. No swinging.',
     why: 'Palms up works the biceps themselves, the part that shows. Hammer curls on day C work the forearm side, so between them your whole upper arm gets hit.',
   },
@@ -248,7 +254,7 @@ export const DAYS = {
       { ex: 'facepull', sets: 2 },
       { ex: 'suitcase', sets: 2 },
       { ex: 'pushdown', sets: 2, optional: true },
-      { ex: 'cablecurl', sets: 2, optional: true },
+      { ex: 'ezcurl', sets: 2, optional: true },
     ],
   },
   C: {
@@ -269,9 +275,9 @@ export const JUMP_NAME = {
   chestpress: 'Chest', csrow: 'Row', legpress: 'Leg press', calfpress: 'Calves', latraise: 'Lat raise',
   shoulderpress: 'Shoulder press', pulldown: 'Pulldown', legcurl: 'Leg curl', facepull: 'Face pull', suitcase: 'Carry',
   assistdip: 'Dips', pushup: 'Push-up', cablerow: 'Row', splitsquat: 'Split squat', hipabd: 'Leg push-out',
-  seatedcalf: 'Calves', hammercurl: 'Biceps', pushdown: 'Triceps', pecdeck: 'Pec deck',
+  seatedcalf: 'Calves', hammercurl: 'Hammer curl', pushdown: 'Triceps', pecdeck: 'Pec deck',
   dbrow: 'Row', bss: 'Split squat', backext: 'Back ext', glutebridge: 'Bridge', rdl: 'Deadlift', lyingcurl: 'Leg curl',
-  cablecurl: 'Biceps',
+  ezcurl: 'EZ-bar curl', cablecurl: 'Cable curl',
 };
 
 // Offered after 6 weeks with no red back days.

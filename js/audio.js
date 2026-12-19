@@ -127,6 +127,27 @@ export class AudioCoach {
     return false;
   }
 
+  // Plays a clip later, on the sound chip's own clock. A phone pauses a web
+  // app's timers when the screen goes off, but sound already queued still
+  // plays. `at` is a Date.now() time. Returns a handle for cancel(), or null.
+  schedule(name, at) {
+    const vol = Math.max(0, Math.min(1, this.get().audio.volume));
+    if (!vol || !this.ctx || !this.buf[name]) return null;
+    this.resume();
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.buf[name];
+    const g = this.ctx.createGain();
+    g.gain.value = vol;
+    src.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(this.ctx.currentTime + Math.max(0, (at - Date.now()) / 1000));
+    return { src, at };
+  }
+
+  cancel(h) {
+    try { h?.src.stop(); } catch {}
+  }
+
   say(name, force = false) {
     if (!force && !this.get().audio.voice) return;
     if (!this.play(name)) this.speak(CLIPS[name]);
