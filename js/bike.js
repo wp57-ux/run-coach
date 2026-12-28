@@ -150,7 +150,7 @@ export const MACHINES = {
     levelNote: 'The level you spent most of the steady part on. Your next climb starts there.',
     notesHint: 'Machine number, Achilles fine…',
     liftOnly: 'Starts with 5 min easy on a cardio machine or a brisk treadmill walk.',
-    calNote: 'Optional. Leave it blank and the app estimates.',
+    calNote: 'Optional. Leave it blank and the app estimates. With a heart rate above, Burn comes from that instead: it’s closer.',
     wattsHelp: '', wattsNote: '', wattsEg: '',
   },
 };
@@ -225,6 +225,17 @@ export const HR_SHIFT_MAX = 15;
 // Climbing fitness: floors per 1,000 heartbeats. It goes up when you climb
 // more at the same heart rate, or the same at a lower one.
 export const floorsPerBeats = s => (s.floors > 0 && s.hr?.avg > 0 && s.totalSec > 0 ? Math.round(s.floors / (s.hr.avg * s.totalSec / 60) * 10000) / 10 : null);
+
+// Calories from heart rate (Dec 19): Keytel et al. 2005, the men's equation
+// without VO2max, kJ/min = −55.0969 + 0.6309 × HR + 0.1988 × kg + 0.2017 × age.
+// Closer than effort rates when an armband gives your real heart rate, but
+// still roughly ±20% for any one person. It doesn't hold below 80 bpm.
+export function hrKcal(avgHr, sec, weight, units, age) {
+  const kg = kgOf(Number(weight) || 0, units);
+  if (!(avgHr >= 80 && avgHr <= 220) || !(kg > 0) || !(age >= 15 && age <= 90) || !(sec > 0)) return null;
+  const perMin = (-55.0969 + 0.6309 * avgHr + 0.1988 * kg + 0.2017 * age) / 4.184;
+  return Math.round(perMin * sec / 60);
+}
 
 export const zoneOf = type => (type === 'warmup' || type === 'cooldown' ? E : type);
 

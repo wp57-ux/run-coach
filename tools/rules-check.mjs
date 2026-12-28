@@ -98,6 +98,7 @@ eq('StairMaster unit defaults to levels', B.unitOf({ bike: { machine: sm } }), '
 eq('heart-rate zone: max 208 − 0.7 × age, 65–77% in 5s, talk-test shift', [B.hrZone({ age: 40 }), B.hrZone({ age: 60, shift: 5 }), B.hrZone({ age: null })], [{ max: 180, low: 115, high: 140 }, { max: 166, low: 115, high: 135 }, null]);
 eq('climbing fitness = floors per 1,000 heartbeats', [B.floorsPerBeats({ floors: 50, hr: { avg: 128 }, totalSec: 900 }), B.floorsPerBeats({ floors: 50, totalSec: 900 })], [26, null]);
 eq('new users start with no age and no shift', DEFAULTS.hr, { age: null, shift: 0 });
+eq('heart-rate calories (Keytel 2005), lb or kg, none without age or below 80 bpm', [B.hrKcal(130, 600, 90, 'metric', 40), B.hrKcal(130, 600, 200, 'imperial', 40), B.hrKcal(130, 600, 90, 'metric', null), B.hrKcal(70, 600, 90, 'metric', 40), B.hrKcal(130, 600, null, 'metric', 40)], [126, 127, null, null, null]);
 
 // ---- balance holds and slow lowering (Dec 19) ----
 eq('balance holds never before leg work, carries or big-rest lifts', ['legpress', 'legcurl', 'bss', 'splitsquat', 'hipabd', 'csrow', 'suitcase', 'rdl'].some(x => LD.BALANCE_OK.has(x)), false);

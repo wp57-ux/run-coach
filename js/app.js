@@ -18,7 +18,7 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '25 · Dec 19';
+const APP_VERSION = '26 · Dec 28';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
@@ -670,7 +670,7 @@ function hrSettingsHTML() {
         <div class="row hr-zone"><button class="btn" data-act="hr-shift" data-v="-5">− 5</button><b id="hrZone">${z ? `${z.low}–${z.high} bpm` : 'Add your age'}</b><button class="btn" data-act="hr-shift" data-v="5">+ 5</button></div>
         <small>Starts at 65–77% of your estimated max (208 − 0.7 × age), where you can just talk in full sentences. After each climb, your answer to “Could you talk in full sentences?” nudges it 5 beats.</small></div>
       <div class="field"><span>Armband</span><div id="hrStatus">${hrStatusHTML()}</div>
-        <small>Any Bluetooth heart-rate armband, like the Polar Verity Sense, in Chrome on Android. Put it on, then connect here or on the climb screen.</small></div>
+        <small>Any Bluetooth heart-rate armband, like the Polar Verity Sense, in Chrome on Android. Put it on, then connect here or on the climb screen. With your age and weight, climb calories come from your heart rate too.</small></div>
     </section>`;
 }
 
@@ -1004,6 +1004,15 @@ const hrSummary = (h, z) => (h && h.sec >= 30 ? {
   inPct: z && h.ssec >= 30 ? Math.round(h.inSec / h.ssec * 100) : null, armband: true,
 } : null);
 
+// Calories for a ride or climb (Dec 19): from your heart rate when there is
+// one, else the machine's screen if you typed it in, else effort rates.
+function bikeBurn(d, power) {
+  const hk = d.hr?.avg ? Bike.hrKcal(d.hr.avg, d.totalSec, d.weight, d.units, state.hr.age) : null;
+  if (hk !== null) return { kcal: hk, from: 'hr' };
+  if (d.kcalBike != null) return { kcal: d.kcalBike, from: 'screen' };
+  return { kcal: Bike.bikeKcal(d.byType, Bike.sessionUnit(d) === 'watts' ? power : null, d.weight, d.units, d.machine), from: 'effort' };
+}
+
 function snapshot() {
   const w = wk.w;
   return {
@@ -1024,9 +1033,11 @@ function updateWorkoutUI() {
   }
   $('#wkEl').textContent = fmtElapsed(w.pos);
   $('#wkLeft').textContent = `${fmtClock(w.total - w.pos)} left`;
-  const k = wk.mode === 'bike'
+  const hh = wk.hr;
+  const hk = hh && hh.sec >= 30 ? Bike.hrKcal(hh.sum / hh.sec, Object.values(msToSec(w.byType)).reduce((a, b) => a + b, 0), state.profile.weight, units(), state.hr.age) : null;
+  const k = hk ?? (wk.mode === 'bike'
     ? Bike.bikeKcal(msToSec(w.byType), wk.unit === 'watts' ? wk.power : null, state.profile.weight, units(), mach().key)
-    : sessionTotals({ runSec: w.spent.run / 1000, walkSec: w.spent.walk / 1000 }, state.treadmill, state.profile.weight, units()).kcal;
+    : sessionTotals({ runSec: w.spent.run / 1000, walkSec: w.spent.walk / 1000 }, state.treadmill, state.profile.weight, units()).kcal);
   $('#wkKcal').textContent = `${k} kcal`;
   const col = matrixCol(wk.segs, w.pos);
   if (col !== wk.col) {
@@ -1257,7 +1268,7 @@ function bikeCheckinHTML() {
   const d = draft;
   const unit = Bike.sessionUnit(d), U = Bike.UNITS[unit];
   const p = d.setPower || d.power;
-  const kcal = d.kcalBike ?? Bike.bikeKcal(d.byType, unit === 'watts' ? p : null, d.weight, d.units, d.machine);
+  const kcal = bikeBurn(d, p).kcal;
   const m = machOf(d);
   // The StairMaster asks for the level every time: your next climb starts there.
   const needW = (d.setup || m.hr) && !!U;
@@ -1291,10 +1302,10 @@ function bikeCheckinHTML() {
       <div class="inp ci-w"><input id="ciHr" type="number" inputmode="numeric" min="60" max="220" step="1" placeholder="e.g. 125" value="${d.hr?.avg ?? ''}"><em>bpm</em></div>
     </section>` : ''}
 
-    <section class="q"><h2>Calories on the ${m.lc}’s screen <small>optional</small></h2>
+    ${m.hr && d.hr?.armband ? '' : `<section class="q"><h2>Calories on the ${m.lc}’s screen <small>optional</small></h2>
       <p class="note">${m.calNote}</p>
       <div class="inp ci-w"><input id="ciCal" type="number" inputmode="numeric" min="10" max="2000" step="1" placeholder="e.g. 250" value="${d.kcalBike ?? ''}"><em>kcal</em></div>
-    </section>
+    </section>`}
 
     <section class="q"><h2>Worst pain during the ${m.noun}</h2>
       <p class="note">0 = nothing at all. Count any ache: knees, Achilles, hips, back.</p>
@@ -1358,10 +1369,10 @@ function bikeResultHTML(s, before) {
     <p>${body}</p>
     <dl class="stats">
       ${m.hr ? `<div><dt>Floors</dt><dd>${s.floors ?? '–'}</dd></div><div><dt>Heart</dt><dd>${s.hr?.avg ?? '–'}<small>${s.hr?.avg ? 'bpm' : ''}</small></dd></div>`
-        : `<div><dt>Working</dt><dd>${fmtMins(Math.round(s.workSec / 6) * 6)}<small>min</small></dd></div>
-      <div><dt>Burn</dt><dd>${s.kcal}<small>kcal</small></dd></div>`}
+        : `<div><dt>Working</dt><dd>${fmtMins(Math.round(s.workSec / 6) * 6)}<small>min</small></dd></div>`}
+      <div><dt>Burn</dt><dd>${s.kcal}<small>kcal</small></dd></div>
       <div><dt>Pain</dt><dd>${s.pain}<small>/10</small></dd></div>
-      ${steadyStat(p, unit)}
+      ${m.hr ? '' : steadyStat(p, unit)}
     </dl>
     ${afterRunHTML()}
   </div>`;
@@ -2635,13 +2646,14 @@ const actions = {
           if (to !== was) { state.hr.shift = to; d.zoneMoved = to - was; }
         }
       }
-      const calIn = $('#ciCal').value;
+      const calIn = $('#ciCal')?.value ?? '';
       const cal = calIn === '' ? null : Math.round(Number(calIn));
       if (cal !== null && !(cal >= 10 && cal <= 2000)) return toast('Calories should be 10 to 2,000, or leave it blank');
       d.kcalBike = cal;
       d.notes = $('#ciNotes').value.trim().slice(0, 500);
       if (d.pain === 0) { d.where = []; d.worseDuring = false; }
-      d.kcal = cal ?? Bike.bikeKcal(d.byType, unit === 'watts' ? d.setPower || d.power : null, d.weight, d.units, d.machine);
+      const burn = bikeBurn(d, d.setPower || d.power);
+      d.kcal = burn.kcal; d.kcalFrom = burn.from;
       d.prelim = prelimColor(d);
       const before = Bike.bikeProgression(state);
       state.sessions.push(d);
@@ -3364,11 +3376,15 @@ document.addEventListener('input', e => {
       : el.value === '' ? countReadHTML(null) : '<p class="note warn">That’s outside the usual 25–55 range. Try counting again.</p>';
     return;
   }
-  if (draft?.mode === 'bike' && (el.id === 'ciW' || el.id === 'ciCal')) {
-    const unit = Bike.sessionUnit(draft);
+  if (draft?.mode === 'bike' && ['ciW', 'ciCal', 'ciHr'].includes(el.id)) {
     const calIn = $('#ciCal')?.value || '', cal = Number(calIn), v = Number($('#ciW')?.value);
-    const k = calIn !== '' && cal >= 10 && cal <= 2000 ? Math.round(cal)
-      : Bike.bikeKcal(draft.byType, unit === 'watts' ? (v >= 30 && v <= 400 ? v : draft.power) : null, draft.weight, draft.units, draft.machine);
+    const hIn = $('#ciHr')?.value ?? '', h = Number(hIn);
+    const t = {
+      ...draft,
+      kcalBike: calIn !== '' && cal >= 10 && cal <= 2000 ? Math.round(cal) : null,
+      hr: hIn === '' ? (draft.hr?.armband ? draft.hr : null) : h >= 60 && h <= 220 ? { avg: Math.round(h) } : null,
+    };
+    const k = bikeBurn(t, v >= 30 && v <= 400 ? v : draft.power).kcal;
     $('#ciK').innerHTML = `${k}<small>kcal</small>`;
     return;
   }
