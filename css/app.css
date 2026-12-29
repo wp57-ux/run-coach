@@ -157,6 +157,10 @@ h1, h2, h3, p { margin: 0; font-weight: inherit; }
 .col.steady { color: var(--run); }
 .col.strong { color: var(--amber); }
 .col.hard { color: var(--red); }
+/* farmer's walks */
+.col.carry { color: var(--run); }
+.col.rest { color: var(--walk); }
+.col.ready { color: var(--easy); }
 
 /* ---- stats ---- */
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0; }
@@ -373,6 +377,9 @@ output { font-family: var(--display); font-weight: 800; font-size: 17px; color: 
 .wk[data-type=steady] { --wk-bg: var(--run); --wk-ink: var(--run-ink); --belt: .55s; }
 .wk[data-type=strong] { --wk-bg: var(--amber); --wk-ink: #1d1404; --belt: .42s; }
 .wk[data-type=hard] { --wk-bg: var(--red); --wk-ink: #fff; --belt: .3s; }
+/* farmer's walks: carry lime, rest blue */
+.wk[data-type=carry] { --wk-bg: var(--run); --wk-ink: var(--run-ink); --belt: .7s; }
+.wk[data-type=rest] { --wk-bg: var(--walk-deep); --wk-ink: #fff; --belt: 1.4s; }
 /* moving treadmill belt */
 .wk::before {
   content: ''; position: absolute; inset: 0; pointer-events: none;
@@ -404,8 +411,10 @@ output { font-family: var(--display); font-weight: 800; font-size: 17px; color: 
 .wk-next { margin-top: 12px; font-family: var(--display); font-weight: 800; font-size: 24px; letter-spacing: .04em; text-transform: uppercase; opacity: .62; }
 
 .wk-prof { margin: 12px 0 8px; }
+/* Short sessions have few, wide columns: keep them from pushing the buttons off the screen. */
+.wk-prof .col { max-height: 15dvh; }
 .wk .col { color: var(--wk-ink); --ghost: color-mix(in srgb, var(--wk-ink) 13%, transparent); }
-.wk .col.walk b, .wk .col.easy b, .wk .col.warmup b, .wk .col.cooldown b { opacity: .6; }
+.wk .col.walk b, .wk .col.easy b, .wk .col.warmup b, .wk .col.cooldown b, .wk .col.rest b, .wk .col.ready b { opacity: .6; }
 .wk .col.past b { opacity: .22; }
 .wk .col.now b { opacity: 1; animation: blink 1s steps(2, start) infinite; }
 

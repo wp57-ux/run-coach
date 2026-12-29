@@ -106,5 +106,35 @@ eq('every balance exercise exists', [...LD.BALANCE_OK].every(x => !!LD.EX[x]), t
 eq('balance holds on, easiest level, for new users', [DEFAULTS.lift.balanceOn, DEFAULTS.lift.balance], [true, 1]);
 eq('slow lowering on leg press and split squats', ['legpress', 'bss', 'splitsquat'].map(x => LD.EX[x].tempo), ['3 s down', '3 s down', '3 s down']);
 
+// ---- farmer's walks (Dec 29) ----
+const cy = 'carry';
+const L200 = B.carryLoads(200, 'imperial');
+eq('weights per hand from body weight: 40%, 50%, 75% in all, on 5s', L200, { step: 5, start: 40, half: 50, goal: 75 });
+eq('metric weights land on 2.5s', B.carryLoads(90, 'metric'), { step: 2.5, start: 17.5, half: 22.5, goal: 32.5 });
+eq('the plan: rounds first, then weight', B.carryPlan(L200).map(x => `${B.bikeStage(x.stage, cy).rounds}@${x.load}`), ['6@40', '8@40', '8@50', '10@50', '10@55', '10@60', '10@65', '10@70', '10@75']);
+eq('after a lift: 6, 8, 10 min', B.CARRY_STAGES.map(x => B.bikeTotals(B.bikeSegments(x.n, cy, { afterLift: true })).totalSec / 60), [6, 8, 10]);
+eq('on its own: 2 min walk first, never over 15', B.CARRY_STAGES.map(x => B.bikeTotals(B.bikeSegments(x.n, cy)).totalSec / 60), [7.5, 9.5, 11.5]);
+eq('30 s on, 30 s off, ends on a carry', B.bikeSegments(1, cy, { afterLift: true }).slice(-3).map(x => [x.type, x.sec, x.clip]), [['carry', 30, 'fwgo'], ['rest', 30, 'fwrest'], ['carry', 30, 'fwlast']]);
+const cs = (d, load, extra = {}) => ({ mode: 'bike', machine: cy, at: iso(now - d * DAY), load, units: 'imperial', weight: 200, rounds: 6, prelim: 'green', morning: 'same', ...extra });
+const cp = (list, ov = []) => { const x = fresh(); x.profile.weight = 200; x.sessions = list; x.bike.overrides = ov; const p = B.bikeProgression(x, now, cy); return [p.stage, p.load, p.streak, p.goal]; };
+eq('first time: 6 rounds at 40', cp([]), [1, 40, 0, false]);
+eq('two greens: 8 rounds', cp([cs(7, 40), cs(4, 40)]), [2, 40, 0, false]);
+eq('four greens: 50 lb', cp([cs(12, 40), cs(9, 40), cs(6, 40), cs(3, 40)]), [2, 50, 0, false]);
+eq('no step before the next-morning check', cp([cs(4, 40), cs(0, 40, { morning: null })]), [1, 40, 1, false]);
+eq('grip gave out (amber): same again', cp([cs(4, 40), cs(2, 40, { prelim: 'amber' })]), [1, 40, 0, false]);
+eq('red: lighter', cp([cs(4, 40), cs(2, 40, { prelim: 'red' })]), [1, 35, 0, false]);
+eq('went heavier and it was green: builds on that', cp([cs(4, 50), cs(2, 50)]), [2, 50, 0, false]);
+eq('went heavier and grip gave out: back to the plan', cp([cs(2, 60, { prelim: 'amber' })]), [1, 40, 0, false]);
+eq('two full sessions at the goal weight: goal', cp([cs(6, 75), cs(3, 75)], [{ machine: cy, at: iso(now - 9 * DAY), stage: 3, load: 75, units: 'imperial' }]), [3, 75, 2, true]);
+eq('over two weeks off: one step back', cp([cs(24, 40), cs(20, 40)]), [1, 40, 0, false]);
+{ const x = fresh(); x.profile.weight = 180; x.sessions = [cs(4, 40)]; eq('losing weight never lowers the targets', B.bikeProgression(x, now, cy).L.goal, 75); }
+const cm = (day, stx = {}, same = false, ses = [], on = true) => { const x = fresh(); x.bike.machine = 'stairs'; x.bike.carries = on; x.sessions = ses; const p = B.cardioMachine(x, { shoulders: 'fine', reset: false, last: null, ...stx }, day, same, now); return p.swap ? `${p.key}/${p.swap}` : p.key; };
+eq('day A StairMaster, B and C farmer’s walks', ['A', 'B', 'C'].map(d => cm(d)), ['stairs', cy, cy]);
+eq('switched off: StairMaster every day', ['A', 'B', 'C'].map(d => cm(d, {}, false, [], false)), ['stairs', 'stairs', 'stairs']);
+eq('no carrying on a back reset day, a 3+ back today, or painful shoulders', [cm('B', { reset: true }), cm('B', { last: { back: 3 } }, true), cm('C', { shoulders: 'painful' }), cm('B', { last: { back: 2 } }, true)], ['stairs/back', 'stairs/back', 'stairs/shoulders', cy]);
+eq('not two days running', [cm('C', {}, false, [cs(1, 40)]), cm('C', {}, false, [cs(2, 40)])], ['stairs/recent', cy]);
+eq('farmer’s walks never touch the StairMaster plan', (() => { const x = fresh(); x.bike.machine = 'stairs'; x.sessions = [cs(4, 40), cs(2, 40)]; return B.bikeProgression(x, now).stage; })(), 1);
+eq('calories: 6 rounds and 10 rounds, 200 lb', [B.carryKcal({ ready: 30, carry: 180, rest: 150 }, 40, 200, 'imperial'), B.carryKcal({ ready: 30, carry: 300, rest: 270 }, 50, 200, 'imperial')], [45, 78]);
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

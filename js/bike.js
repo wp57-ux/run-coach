@@ -91,6 +91,18 @@ export const STAIR_STAGES = [
   { n: 3, name: '12 min steady climb', main: [[S, 12]], milestone: 'The goal' },
 ];
 
+// Farmer's walks (Dec 29): a dumbbell in each hand, 30 s walking, 30 s rest, on
+// lift days B and C. The StairMaster keeps day A, for climbing. First the
+// rounds build (6 → 8 → 10), then the weight. "load" is always per hand.
+export const CARRY_ON = 30;
+export const CARRY_OFF = 30;
+export const CARRY_DAYS = ['B', 'C'];
+export const CARRY_STAGES = [
+  { n: 1, name: '6 × 30 s carry', rounds: 6 },
+  { n: 2, name: '8 × 30 s carry', rounds: 8 },
+  { n: 3, name: '10 × 30 s carry', rounds: 10, milestone: 'Full session' },
+];
+
 // Everything that differs between the machines. Each keeps its own stage,
 // steady level and history.
 export const MACHINES = {
@@ -152,6 +164,18 @@ export const MACHINES = {
     liftOnly: 'Starts with 5 min easy on a cardio machine or a brisk treadmill walk.',
     calNote: 'Optional. Leave it blank and the app estimates. With a heart rate above, Burn comes from that instead: it’s closer.',
     wattsHelp: '', wattsNote: '', wattsEg: '',
+    // Day A only, so about 8 days apart: a normal gap isn't a layoff.
+    layoff: 16,
+  },
+  carry: {
+    key: 'carry', name: 'Farmer’s walk', lc: 'farmer’s walks', label: 'Farmer’s walk', noun: 'farmer’s walk', nouns: 'farmer’s walks', Nouns: 'Farmer’s walks', doing: 'Carrying',
+    stages: CARRY_STAGES, zones: {}, shown: [], units: ['load'], showHr: true,
+    warm: 2, cool: 0, maxMin: 15, layoff: 14,
+    rpm: '', ease: 'Put the dumbbells down.', easeShort: 'Walk without the weight',
+    form: 'Pick them up from a bench or rack, not the floor. Stand tall, short steps, keep breathing. Put them down early if you start to lean or your grip goes.',
+    planNote: '30 seconds walking, 30 seconds rest, on lift days B and C. Two green sessions in a row move you up one step: first more rounds, then more weight. Amber repeats, red drops back a step.',
+    notesHint: 'Grip went on round 5, left shoulder fine…',
+    liftOnly: 'Starts with 5 min easy on a cardio machine or a brisk treadmill walk.',
   },
 };
 export const machineKey = state => (MACHINES[state.bike?.machine] ? state.bike.machine : 'bike');
@@ -160,9 +184,23 @@ export const machineOf = state => MACHINES[machineKey(state)];
 // elliptical does (ellUnit, Nov 5: watts unless you pick otherwise).
 // The StairMaster starts each climb from a level (stairUnit) and steers by heart rate.
 const UNIT_KEY = { bike: 'unit', elliptical: 'ellUnit', stairs: 'stairUnit' };
-const UNIT_DEFAULT = { bike: 'level', elliptical: 'watts', stairs: 'level' };
-export const unitKey = state => UNIT_KEY[machineKey(state)];
-export const unitOf = state => (state.bike || {})[unitKey(state)] || UNIT_DEFAULT[machineKey(state)];
+const UNIT_DEFAULT = { bike: 'level', elliptical: 'watts', stairs: 'level', carry: 'load' };
+export const unitKey = (state, m = machineKey(state)) => UNIT_KEY[m];
+export const unitOf = (state, m = machineKey(state)) => (state.bike || {})[unitKey(state, m)] || UNIT_DEFAULT[m];
+
+// Which cardio goes with a lift day. Farmer's walks load your back and
+// shoulders, so your usual machine steps in when either is flagged, or when
+// you did farmer's walks yesterday. st = liftStatus; sameDay = that day's lift
+// is already done today, so its own back score counts too.
+export function cardioMachine(state, st, day, sameDay = false, now = Date.now()) {
+  const base = machineKey(state);
+  if (!state.bike?.carries || !CARRY_DAYS.includes(day)) return { key: base, swap: null };
+  const today = sameDay ? st.last : null;
+  if (st.reset || (today && (today.back >= 3 || today.tweak?.area === 'back'))) return { key: base, swap: 'back' };
+  if (st.shoulders === 'painful') return { key: base, swap: 'shoulders' };
+  if (state.sessions.some(s => s.machine === 'carry' && daysBetween(Date.parse(s.at), now) === 1)) return { key: base, swap: 'recent' };
+  return { key: 'carry', swap: null };
+}
 const SETUP_MIN = 5;
 
 export const bikeStage = (n, m = 'bike') => {
@@ -177,7 +215,20 @@ export const bikeStage = (n, m = 'bike') => {
 // Nov 30: after a lift you're already warm, so the warm-up is 2 minutes.
 export const AFTER_LIFT_WARM = 2;
 
+// After a lift you're warm: 30 s to get your dumbbells. On its own: 2 min of
+// easy walking first. No rest after the last round.
+export function carrySegments(n, { afterLift = false } = {}) {
+  const { rounds } = bikeStage(n, 'carry');
+  const segs = [afterLift ? { type: 'ready', clip: 'fwset', sec: 30, warn: 10 } : { type: 'warmup', clip: 'fwwarm', sec: 120, warn: 10 }];
+  for (let i = 1; i <= rounds; i++) {
+    segs.push({ type: 'carry', clip: i === rounds ? 'fwlast' : 'fwgo', sec: CARRY_ON, round: i });
+    if (i < rounds) segs.push({ type: 'rest', clip: 'fwrest', sec: CARRY_OFF, round: i, warn: 10 });
+  }
+  return segs;
+}
+
 export function bikeSegments(n, m = 'bike', { setup = false, afterLift = false } = {}) {
+  if (m === 'carry') return carrySegments(n, { afterLift });
   const { clips, cool, maxMin } = MACHINES[m];
   const warm = afterLift ? AFTER_LIFT_WARM : MACHINES[m].warm;
   const main = [];
@@ -200,6 +251,7 @@ export function bikeSegments(n, m = 'bike', { setup = false, afterLift = false }
 // '3 × (1 hard / 2 easy)'. null when nothing was cut.
 const fmtMin = v => (v % 1 ? `${Math.floor(v) || ''}½` : `${v}`);
 export function trimmedName(n, m, segs) {
+  if (m === 'carry') return null;
   const want = bikeStage(n, m).main.reduce((a, [, min]) => a + min * 60, 0);
   const main = segs.filter(s => s.type !== 'warmup' && s.type !== 'cooldown');
   if (main.reduce((a, s) => a + s.sec, 0) >= want) return null;
@@ -250,7 +302,7 @@ export function zoneTarget(zone, power, unit = 'watts', m = 'bike') {
   return unit === 'level' ? Math.max(1, power + LEVEL_STEP[zone]) : zoneWatts(zone, power, m);
 }
 
-export const isWork = type => type === S || type === ST || type === H;
+export const isWork = type => type === S || type === ST || type === H || type === 'carry';
 
 export function bikeTotals(segs) {
   let workSec = 0, totalSec = 0;
@@ -279,16 +331,33 @@ export function bikeKcal(secByType, power, weight, units, m = 'bike') {
   return Math.round(kcal);
 }
 
+// Farmer's walks. While carrying: the 2024 Adult Compendium's rates for walking
+// with 25–49, 50–74, 75–99 and 100+ lb in all (codes 11820–11850). Rests and
+// the warm-up are estimates. Not from heart rate: squeezing something heavy
+// pushes your heart rate up without burning more, so that would read high.
+const REST_MET = 2.5, WARM_WALK_MET = 3;
+export function carryMet(load, units) {
+  const total = 2 * (Number(load) || 0) * (units === 'imperial' ? 1 : 1 / 0.45359237);
+  return total >= 100 ? 7.3 : total >= 75 ? 7 : total >= 50 ? 5.5 : 4;
+}
+export function carryKcal(secByType, load, weight, units) {
+  const kg = kgOf(Number(weight) || 0, units);
+  const met = { carry: carryMet(load, units), warmup: WARM_WALK_MET, rest: REST_MET, ready: REST_MET };
+  const metMin = Object.entries(secByType).reduce((a, [t, sec]) => a + (met[t] || 0) * sec / 60, 0);
+  return Math.round(metMin * kg * 3.5 * 5 / 1000);
+}
+
 export const planSecByType = segs => segs.reduce((a, s) => ({ ...a, [s.type]: (a[s.type] || 0) + s.sec }), {});
 
 // Replays every ride (and any change you made by hand) in order, so deleting
 // a ride always leaves the stage and power consistent.
-export function bikeProgression(state, now = Date.now()) {
+export function bikeProgression(state, now = Date.now(), m = machineKey(state)) {
+  if (m === 'carry') return carryProgression(state, now);
   const b = state.bike;
-  const m = machineKey(state);
+  const layoffMs = (MACHINES[m].layoff || LAYOFF_DAYS) * DAY;
   const top = MACHINES[m].stages.length;
   const onThis = x => (x.machine || 'bike') === m;
-  const unit = unitOf(state);
+  const unit = unitOf(state, m);
   const u = UNITS[unit];
   const events = [
     ...(b.overrides || []).filter(onThis).map(o => ({ t: Date.parse(o.at), o })),
@@ -308,7 +377,7 @@ export function bikeProgression(state, now = Date.now()) {
       continue;
     }
     const s = e.s;
-    if (lastT !== null && e.t - lastT > LAYOFF_DAYS * DAY) { stage = Math.max(1, stage - 1); streak = 0; }
+    if (lastT !== null && e.t - lastT > layoffMs) { stage = Math.max(1, stage - 1); streak = 0; }
     lastT = e.t;
     // Rides logged in another unit still count for stages, not for the steady value.
     const same = !!u && sessionUnit(s) === unit;
@@ -335,12 +404,109 @@ export function bikeProgression(state, now = Date.now()) {
   }
 
   let layoff = false;
-  if (lastT !== null && now - lastT > LAYOFF_DAYS * DAY) {
+  if (lastT !== null && now - lastT > layoffMs) {
     stage = Math.max(1, stage - 1);
     streak = 0;
     layoff = true;
   }
   return { stage, streak, reds, goal, layoff, lastT, lastRedT, power: u ? power : null, powers: u ? powers : [], unit };
+}
+
+// Farmer's walk weights, per hand, as shares of your body weight in all:
+// start at 40%, 50% once 8 rounds are solid, and 75% as the goal. Rounded down
+// to what's on a dumbbell rack.
+const LB = 0.45359237;
+export const carryStep = units => (units === 'imperial' ? 5 : 2.5);
+export const CARRY_MIN = { imperial: 5, metric: 2.5 };
+export const CARRY_MAX = { imperial: 200, metric: 90 };
+export function carryLoads(weight, units) {
+  const step = carryStep(units);
+  const bw = Number(weight) > 0 ? Number(weight) : units === 'imperial' ? 160 : 72.5;
+  const share = pct => Math.max(step, Math.floor(bw * pct / 2 / step + 1e-9) * step);
+  return { step, start: share(0.4), half: share(0.5), goal: share(0.75) };
+}
+
+// One step up: rounds first, then weight. null = already at the goal.
+export function carryUp({ stage, load }, L) {
+  if (stage === 1) return { stage: 2, load };
+  if (stage === 2) return load < L.half ? { stage, load: Math.min(L.half, load + 2 * L.step) } : { stage: 3, load };
+  return load < L.goal ? { stage, load: load + L.step } : null;
+}
+export function carryDown({ stage, load }, L) {
+  if (stage === 3) return load > L.half ? { stage, load: load - L.step } : { stage: 2, load };
+  if (stage === 2) return load > L.start ? { stage, load: Math.max(L.start, load - 2 * L.step) } : { stage: 1, load };
+  return { stage: 1, load: Math.max(L.step, load - L.step) };
+}
+// Every step from the first session to the goal.
+export function carryPlan(L) {
+  const out = [{ stage: 1, load: L.start }];
+  while (out.length < 40) { const n = carryUp(out.at(-1), L); if (!n) break; out.push(n); }
+  return out;
+}
+
+// Where you are on that list, from 0.
+export function carryAt({ stage, load }, plan) {
+  let i = 0;
+  plan.forEach((s, k) => { if (s.stage <= stage && s.load <= load) i = k; });
+  return i;
+}
+
+// Replays every farmer's walk, like bikeProgression. The shares come from your
+// body weight at the first one, so losing weight never lowers your targets.
+// The weight you really used is what the next step builds on.
+export function carryProgression(state, now = Date.now()) {
+  const units = state.profile.units;
+  const step = carryStep(units);
+  const conv = (v, from) => (from === units ? v : from === 'imperial' ? v * LB : v / LB);
+  const loadOf = (v, from) => Math.max(step, from === units ? v : Math.round(conv(v, from) / step) * step);
+  const mine = state.sessions.filter(s => s.machine === 'carry');
+  const events = [
+    ...(state.bike.overrides || []).filter(o => o.machine === 'carry').map(o => ({ t: Date.parse(o.at), o })),
+    ...mine.map(s => ({ t: Date.parse(s.at), s })),
+  ].sort((x, y) => x.t - y.t);
+  const first = events.find(e => e.s)?.s;
+  const L = carryLoads(first?.weight ? conv(first.weight, first.units) : state.profile.weight, units);
+  const layoffMs = MACHINES.carry.layoff * DAY;
+
+  let at = { stage: 1, load: L.start };
+  let streak = 0, reds = 0, goal = false;
+  let lastT = null, lastRedT = null, lastLoad = null;
+  const loads = [];
+
+  for (const e of events) {
+    if (e.o) {
+      if (e.o.stage) at = { ...at, stage: e.o.stage };
+      if (e.o.load) at = { ...at, load: loadOf(e.o.load, e.o.units || units) };
+      streak = 0; goal = false;
+      continue;
+    }
+    const s = e.s;
+    if (lastT !== null && e.t - lastT > layoffMs) { at = carryDown(at, L); streak = 0; }
+    lastT = e.t;
+    const used = s.load ? loadOf(s.load, s.units) : at.load;
+    lastLoad = used;
+    loads.push({ t: e.t, load: used, rounds: s.rounds });
+    const c = finalColor(s);
+    if (c === 'green') {
+      reds = 0;
+      streak++;
+      at = { ...at, load: used };
+      if (streak >= 2) {
+        const up = carryUp(at, L);
+        if (up) { at = up; streak = 0; } else goal = true;
+      }
+    } else if (c === 'amber') {
+      reds = 0; streak = 0;
+      at = { ...at, load: Math.min(at.load, used) };
+    } else if (c === 'red') {
+      reds++; lastRedT = e.t; streak = 0;
+      at = carryDown({ ...at, load: Math.min(at.load, used) }, L);
+    }
+  }
+
+  let layoff = false;
+  if (lastT !== null && now - lastT > layoffMs) { at = carryDown(at, L); streak = 0; layoff = true; }
+  return { ...at, streak, reds, goal, layoff, lastT, lastRedT, lastLoad, loads, L, up: carryUp(at, L), power: null, powers: [], unit: 'load' };
 }
 
 // The bike is easy on tendons, so riding on back-to-back days is fine.

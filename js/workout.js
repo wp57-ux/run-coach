@@ -127,6 +127,8 @@ function buildCues(segs, bounds) {
     cues.push({ at: start + 600, kind: 'voice', clip: s.clip || (s.fiveK ? 'run5k' : s.type), segStart: true });
     if (i > 0) cues.push({ at: start, kind: 'vibe', type: s.type });
     if (dur >= 8000) cues.push({ at: end - 3000, kind: 'countdown' });
+    // A heads-up while there's still time to pick the dumbbells up.
+    if (s.warn) cues.push({ at: end - s.warn * 1000, kind: 'voice', clip: 'tensec' });
     if (dur >= 180000) cues.push({ at: end - 60000, kind: 'voice', clip: 'oneminute' });
     if (['run', 'steady', 'strong'].includes(s.type) && dur >= 600000) {
       for (let m = 5; m <= 40 && m * 60000 <= dur - 90000; m += 5) {

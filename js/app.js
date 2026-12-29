@@ -18,15 +18,16 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '26 · Dec 28';
+const APP_VERSION = '27 · Dec 29';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
 const LB_PER_KG = 2.20462262, KM_PER_MI = 1.609344;
+const CARRY_WHERE = ['Back', 'Shoulder', 'Knee', 'Shin', 'Calf / Achilles', 'Hip', 'Other'];
 const WHERE = ['Knee', 'Shin', 'Calf / Achilles', 'Hip', 'Back', 'Other'];
-const TYPE_LABEL = { warmup: 'Warm up', run: 'Run', walk: 'Walk', cooldown: 'Cool down', easy: 'Easy', steady: 'Steady', strong: 'Strong', hard: 'Hard' };
+const TYPE_LABEL = { warmup: 'Warm up', run: 'Run', walk: 'Walk', cooldown: 'Cool down', easy: 'Easy', steady: 'Steady', strong: 'Strong', hard: 'Hard', carry: 'Carry', rest: 'Rest', ready: 'Get set' };
 const THEME = { base: '#0c0e0d', run: '#c9f23a', walk: '#1a47d1', easy: '#27313b', steady: '#c9f23a', strong: '#ffb43d', hard: '#ff5a47', ezone: '#1a47d1' };
-const WORK_TYPES = ['run', 'steady', 'strong', 'hard'];
+const WORK_TYPES = ['run', 'steady', 'strong', 'hard', 'carry'];
 const LIMITS = {
   imperial: { weight: [60, 700], walk: [1, 5], run: [2.5, 12] },
   metric: { weight: [30, 320], walk: [1.5, 8], run: [4, 20] },
@@ -61,6 +62,8 @@ if (!state.lift.dec19b) {
   if (state.cardio === 'bike') state.bike.machine = 'stairs';
   state.lift.dec19b = true;
 }
+// Dec 29: farmer's walks on lift days B and C, the StairMaster on day A.
+state.bike.carries ??= true;
 // Nov 30: your outer hip has settled, so the leg push-out and figure-4 stretch
 // come back. Phase 2 is folded into the days now, so no offer for it. Once.
 if (!state.lift.nov30) {
@@ -192,15 +195,14 @@ const headerHTML = sub => `<header class="top"><div class="brand">Run<i>/</i>Coa
 const card = (tone, title, body, actions = '') =>
   `<div class="card ${tone}"><h3>${title}</h3><p>${body}</p>${actions ? `<div class="row">${actions}</div>` : ''}</div>`;
 
-function roadHTML(stage, goal, bike = false) {
-  const max = bike ? mach().stages.length : MAX_STAGE;
+function roadHTML(stage, goal, bike = false, m = mach(), max = bike ? m.stages.length : MAX_STAGE) {
   let cells = '';
   for (let n = 1; n <= max; n++) {
     const cls = goal || n < stage ? 'done' : n === stage ? 'now' : '';
     cells += `<span class="${cls}">${n === max ? (bike ? '★' : '5K') : n}</span>`;
   }
   return `<div class="road-wrap">
-    <div class="road-head"><span class="eyebrow">${bike ? `${mach().name} plan` : 'Road to 5K'}</span><span class="eyebrow">Stage ${stage} of ${max}</span></div>
+    <div class="road-head"><span class="eyebrow">${bike ? `${m.name} plan` : 'Road to 5K'}</span><span class="eyebrow">${bike && m.key === 'carry' ? 'Step' : 'Stage'} ${stage} of ${max}</span></div>
     <div class="road" style="grid-template-columns:repeat(${max},1fr)">${cells}</div>
   </div>`;
 }
@@ -208,9 +210,30 @@ function roadHTML(stage, goal, bike = false) {
 // ---- cardio: run or bike ----------------------------------------------------
 
 const isBike = () => state.cardio === 'bike';
-const mach = () => Bike.machineOf(state);
+// Dec 29: the cardio depends on the lift day it goes with (farmer's walks on B
+// and C), so mach() is today's machine and baseMach() the one picked in
+// Settings. A workout in progress keeps the machine it started with.
+let afterLiftDay = null;   // { day, t }: the lift just finished, until its cardio is done
+function cardioPick(now = Date.now()) {
+  const st = liftCtx(now);
+  const after = afterLiftDay && now - afterLiftDay.t < 6 * 3600e3 ? afterLiftDay.day : null;
+  const same = !!after || st.liftedToday;
+  return Bike.cardioMachine(state, st, after ?? (st.liftedToday ? st.last.day : st.day), same, now);
+}
+const machKey = () => wk?.machine ?? (isBike() ? cardioPick().key : Bike.machineKey(state));
+const mach = () => Bike.MACHINES[machKey()];
+const baseMach = () => Bike.machineOf(state);
+const baseUnit = () => Bike.unitOf(state);
+const isCarry = s => s?.machine === 'carry';
+const fmtLoad = (load, u = units()) => `${round1(load)} ${u === 'imperial' ? 'lb' : 'kg'}`;
+const carryName = ({ stage, load }) => `${Bike.bikeStage(stage, 'carry').rounds} rounds at ${fmtLoad(load)} each hand`;
 const machOf = s => Bike.MACHINES[s?.machine] || Bike.MACHINES.bike;
 const nounOf = s => (s?.mode === 'bike' ? machOf(s).noun : 'run');
+
+const carryRoadHTML = prog => {
+  const plan = Bike.carryPlan(prog.L);
+  return roadHTML(Bike.carryAt(prog, plan) + 1, prog.goal, true, Bike.MACHINES.carry, plan.length);
+};
 
 // Everything Today and the workout need about the next run or ride.
 function cardioCtx(now = Date.now(), { afterLift = false } = {}) {
@@ -221,8 +244,9 @@ function cardioCtx(now = Date.now(), { afterLift = false } = {}) {
     const est = sessionTotals(plan, state.treadmill, state.profile.weight, units());
     return { bike: false, noun: 'run', prog, info: stageInfo(prog.stage), segs, totalMin: Math.round(plan.totalSec / 60), plan, est, kcal: est.kcal, rest: restInfo(prog, now) };
   }
-  const prog = Bike.bikeProgression(state, now);
   const m = mach();
+  if (m.key === 'carry') return carryCtx(now, m, afterLift);
+  const prog = Bike.bikeProgression(state, now, m.key);
   const unit = bunit();
   const setup = unit !== 'feel' && !prog.power;
   const segs = Bike.bikeSegments(prog.stage, m.key, { setup, afterLift });
@@ -238,8 +262,24 @@ function cardioCtx(now = Date.now(), { afterLift = false } = {}) {
   };
 }
 
-const bunit = () => Bike.unitOf(state);
-const zoneW = (zone, power, unit = bunit()) => Bike.zoneTarget(zone, power, unit, Bike.machineKey(state));
+// The same for a farmer's walk. An amber back holds the weight where it was.
+function carryCtx(now, m, afterLift) {
+  const prog = Bike.bikeProgression(state, now, 'carry');
+  const segs = Bike.bikeSegments(prog.stage, 'carry', { afterLift });
+  const t = Bike.bikeTotals(segs);
+  const held = liftCtx(now).amber && prog.lastLoad !== null && prog.load > prog.lastLoad;
+  const load = held ? prog.lastLoad : prog.load;
+  const info = Bike.bikeStage(prog.stage, 'carry');
+  return {
+    bike: true, carry: true, noun: m.noun, prog, info, segs, load, held, rounds: info.rounds, power: null, unit: 'load', zone: null,
+    totalMin: Math.round(t.totalSec / 60), workSec: t.workSec,
+    kcal: Bike.carryKcal(Bike.planSecByType(segs), load, state.profile.weight, units()),
+    rest: Bike.bikeRest(prog, now), setup: false, afterLift,
+  };
+}
+
+const bunit = () => Bike.unitOf(state, machKey());
+const zoneW = (zone, power, unit = bunit()) => Bike.zoneTarget(zone, power, unit, machKey());
 // "level 11" or "120 W"
 const fmtP = (v, unit = bunit()) => (unit === 'level' ? `level ${v}` : `${v} W`);
 const STEADY_WORD = { level: 'steady level', watts: 'steady power' };
@@ -270,6 +310,7 @@ const warmTop = (power, unit) => (unit === 'level' ? Math.max(1, power - 2) : Ma
 
 // The big number on the workout screen for this part.
 function segTarget(seg) {
+  if (wk?.machine === 'carry') return seg.type === 'warmup' ? 'No weights' : `${fmtLoad(wk.load)} each hand`;
   if (wk?.zone && seg.type === 'steady') return `${wk.zone.low}–${wk.zone.high} bpm`;
   if (wk?.mode !== 'bike' || !wk.unit || wk.unit === 'feel') return '';
   if (wk.setup && seg.type === 'steady') return 'Find it';
@@ -309,6 +350,32 @@ function bikeHeroHTML(c) {
     </section>`;
 }
 
+function carryHeroHTML(c) {
+  const { prog } = c, m = mach();
+  return `<section class="hero">
+      <div class="hero-top"><span class="eyebrow">Next ${m.noun}</span>${c.info.milestone ? `<span class="tag">${esc(c.info.milestone)}</span>` : ''}</div>
+      <h1>${c.rounds} rounds<br>${fmtLoad(c.load)} each hand</h1>
+      ${matrixHTML(c.segs)}
+      <div class="legend"><span class="run">Carry 30 s</span><span class="walk">Rest 30 s</span><span class="easy">${c.afterLift ? 'Get set' : 'Warm-up walk'}</span></div>
+      <dl class="stats">
+        <div><dt>Total</dt><dd>${c.totalMin}<small>min</small></dd></div>
+        <div><dt>Rounds</dt><dd>${c.rounds}</dd></div>
+        <div><dt>Each hand</dt><dd>${round1(c.load)}<small>${wUnit()}</small></dd></div>
+        <div><dt>Burn</dt><dd>${c.kcal}<small>kcal</small></dd></div>
+      </dl>
+      ${streakHTML(prog, true)}
+      <p class="hint">${c.held ? '<b>Same weight as last time</b> while your back settles. ' : ''}${m.form}</p>
+    </section>`;
+}
+
+// Why it's not farmer's walks on a day that normally has them.
+const SWAP_WHY = {
+  back: 'Your last back score says no heavy carrying today. Farmer’s walks come back once your back is fine.',
+  shoulders: 'Your shoulders were painful last time, so no heavy carrying today.',
+  recent: 'You did farmer’s walks yesterday. Your grip and back do better with a day in between.',
+};
+const swapHTML = swap => (swap ? card('info', `${esc(mach().name)} instead of farmer’s walks`, SWAP_WHY[swap]) : '');
+
 // The StairMaster aims by heart rate; the level is only where you start.
 function stairAimHTML(c) {
   const z = c.zone;
@@ -335,10 +402,12 @@ function runHeroHTML(c) {
     </section>`;
 }
 
-// Treadmill-console style dot-matrix profile: one column per minute.
+// Treadmill-console style dot-matrix profile: one column per minute (per 30 s
+// for farmer's walks, so every round shows).
+const matrixCols = (segs, total) => Math.max(1, Math.round(total / (segs.some(s => s.type === 'carry') ? 30 : 60)));
 function matrixHTML(segs, pos = null) {
   const total = segs.reduce((a, s) => a + s.sec, 0);
-  const cols = Math.max(1, Math.round(total / 60));
+  const cols = matrixCols(segs, total);
   const colSec = total / cols;
   const bounds = [];
   let acc = 0;
@@ -348,7 +417,7 @@ function matrixHTML(segs, pos = null) {
     const mid = (c + 0.5) * colSec;
     const i = bounds.findIndex(b => mid < b);
     const type = segs[i < 0 ? segs.length - 1 : i].type;
-    const h = { run: 7, hard: 7, strong: 6, steady: 5, walk: 3, easy: 3 }[type] || 2;
+    const h = { run: 7, hard: 7, strong: 6, steady: 5, walk: 3, easy: 3, carry: 6 }[type] || 2;
     let cls = '';
     if (pos !== null) {
       const p = pos / 1000;
@@ -361,7 +430,7 @@ function matrixHTML(segs, pos = null) {
 
 function matrixCol(segs, pos) {
   const total = segs.reduce((a, s) => a + s.sec, 0);
-  const cols = Math.max(1, Math.round(total / 60));
+  const cols = matrixCols(segs, total);
   return Math.min(cols - 1, Math.floor(pos / 1000 / (total / cols)));
 }
 
@@ -370,6 +439,10 @@ function streakHTML(prog, bike = false) {
   const dots = [0, 1].map(i => `<i class="${i < prog.streak ? 'on' : ''}"></i>`).join('');
   const top = bike ? mach().stages.length : MAX_STAGE;
   const what = bike ? mach().noun : 'run';
+  if (bike && mach().key === 'carry') {
+    const to = prog.up ? `to move up to ${carryName(prog.up)}` : 'and you’ve reached the goal';
+    return `<div class="streak">${dots}<span>${prog.streak ? '1 more green' : '2 greens in a row'} ${to}</span></div>`;
+  }
   const text = prog.stage === top
     ? (bike ? (prog.streak ? `1 more green ${what} at stage ${top} and you’ve done it` : `2 green ${what}s at stage ${top} and you’ve done it`)
       : (prog.streak ? '1 more green 5K and you’ve done it' : '2 green 5Ks in a row and you’ve done it'))
@@ -448,8 +521,11 @@ function todayHTML() {
     cards.push(card('green', 'Phase 2 unlocked', 'Six weeks without a red back day. Ready for three upgrades: dumbbell Romanian deadlift, Bulgarian split squat and the 45° back extension? You can turn them off any time in Settings.',
       '<button class="btn primary" data-act="p2" data-v="1">Add them</button><button class="btn ghost" data-act="p2" data-v="0">Not now</button>'));
   }
+  if (c.bike && !active) cards.push(swapHTML(cardioPick(now).swap));
   if (prog.goal) {
-    cards.push(c.bike
+    cards.push(c.carry
+      ? card('green', `10 rounds at ${fmtLoad(prog.load)}. Done.`, 'That’s about three quarters of your body weight for a full session. Keep it there, or go heavier when you want to: type the weight you used at the check-in and the plan follows.')
+      : c.bike
       ? card('green', `Stage ${mach().stages.length}. Done.`, `${mach().goal}. ${mach().keepGoing}`)
       : card('green', '5K. Done.', 'Two green 5Ks in a row. Keep running stage 12 two or three times a week to hold onto it.'));
   }
@@ -460,7 +536,7 @@ function todayHTML() {
     cards.push(card('info', 'Rest day', `You ran ${rest.since === 0 ? 'today' : 'yesterday'}. Leave a day between runs. Shins and Achilles need about 48 hours to recover.`));
   }
   if (prog.layoff) {
-    cards.push(card('amber', 'Welcome back', `It’s been ${daysBetween(prog.lastT, now)} days since your last ${c.noun}, so you’ve stepped back one stage. Easy does it.`));
+    cards.push(card('amber', 'Welcome back', `It’s been ${daysBetween(prog.lastT, now)} days since your last ${c.noun}, so you’ve stepped back one ${c.carry ? 'step' : 'stage'}. Easy does it.`));
   }
   if (installEvt && !isStandalone()) {
     cards.push(card('info', 'Put it on your home screen', 'Opens full-screen and works offline at the gym.', `<button class="btn primary" data-act="install">Install app</button>`));
@@ -468,13 +544,13 @@ function todayHTML() {
 
   return `
     ${headerHTML(fmtDay(now))}
-    ${roadHTML(prog.stage, prog.goal, c.bike)}
+    ${c.carry ? carryRoadHTML(prog) : roadHTML(prog.stage, prog.goal, c.bike)}
     ${cards.join('')}
-    ${c.bike ? bikeHeroHTML(c) : runHeroHTML(c)}
+    ${c.carry ? carryHeroHTML(c) : c.bike ? bikeHeroHTML(c) : runHeroHTML(c)}
     ${safeHTML(() => liftCardHTML(lst, block))}
     <div class="startbar">
       ${block ? `<p class="blocked">${block}</p>` : ''}
-      <button class="start" data-act="start" ${block ? 'disabled' : ''}><span>Start</span><small>${first ? `Day ${lst.day}, then stage ${prog.stage} · ${c.totalMin} min` : `Stage ${prog.stage} · ${c.totalMin} min${lst.liftedToday ? '' : ` + Day ${lst.day}`}`}</small></button>
+      <button class="start" data-act="start" ${block ? 'disabled' : ''}><span>Start</span><small>${c.carry ? `${first ? `Day ${lst.day}, then carries` : 'Farmer’s walks'} · ${c.totalMin} min` : first ? `Day ${lst.day}, then stage ${prog.stage} · ${c.totalMin} min` : `Stage ${prog.stage} · ${c.totalMin} min${lst.liftedToday ? '' : ` + Day ${lst.day}`}`}</small></button>
     </div>`;
 }
 
@@ -501,11 +577,13 @@ function cardioRowHTML(s) {
   const dot = c === 'pending' ? `pending ${s.prelim}` : c;
   const bike = s.mode === 'bike';
   const p = s.setPower || s.power;
-  const detail = bike
+  const detail = isCarry(s)
+    ? `<p>Farmer’s walk · ${s.rounds} rounds at <b>${fmtLoad(s.load, s.units)}</b> each hand · ${Math.round(s.totalSec / 60)} min total${s.hr?.avg ? ` · ♥ ${s.hr.avg} average, ${s.hr.max} highest` : ''}${s.completed ? '' : ' · <b>stopped early</b>'}</p>`
+    : bike
     ? `<p>${machOf(s).label} · ${Math.round(s.totalSec / 60)} min total${p && Bike.sessionUnit(s) !== 'feel' ? ` · steady ${fmtP(p, Bike.sessionUnit(s))}${s.setPower ? ' (setup)' : ''}` : ''}${s.completed ? '' : ' · <b>stopped early</b>'}</p>`
     : `<p>${fmtDist(s.distKm)} · ${Math.round((s.runSec + s.walkSec) / 60)} min total${s.completed ? '' : ' · <b>stopped early</b>'}</p>`;
   return `<details class="hist">
-      <summary><i class="dot ${dot}"></i><span class="h-d">${fmtDay(s.at)}</span><span class="h-s">${bike ? machOf(s).name[0] : 'S'}${s.stage}</span><span class="h-r">${fmtMins(Math.round(cardioSec(s) / 6) * 6)}′ ${nounOf(s)}</span><span class="h-k">${s.kcal} kcal</span></summary>
+      <summary><i class="dot ${dot}"></i><span class="h-d">${fmtDay(s.at)}</span><span class="h-s">${bike ? machOf(s).name[0] : 'S'}${s.stage}</span><span class="h-r">${isCarry(s) ? `${s.rounds} × ${fmtLoad(s.load, s.units)}` : `${fmtMins(Math.round(cardioSec(s) / 6) * 6)}′ ${nounOf(s)}`}</span><span class="h-k">${s.kcal} kcal</span></summary>
       <div class="h-b">
         ${detail}
         <p>Pain ${s.pain}/10${s.where?.length ? ` (${s.where.map(esc).join(', ')})` : ''}${s.worseDuring ? ' · got worse' : ''}${s.limping ? ' · limping' : ''} · felt ${esc(s.effort)}</p>
@@ -517,22 +595,22 @@ function cardioRowHTML(s) {
 }
 
 function powerHTML(prog) {
-  const unit = bunit();
+  const unit = baseUnit();
   if (unit === 'feel') return '';
   const title = unit === 'level' ? 'Steady level' : 'Steady power';
   const u = unit === 'watts' ? 'W' : '';
   const ps = prog.powers || [];
-  if (!ps.length) return `<section class="group"><h2>${title}</h2><p class="note">Your first ${mach().noun} sets it.</p></section>`;
+  if (!ps.length) return `<section class="group"><h2>${title}</h2><p class="note">Your first ${baseMach().noun} sets it.</p></section>`;
   return `<section class="group"><h2>${title}</h2>
       <div class="plank">
         <div><small>Now</small><b>${prog.power}<i>${u}</i></b></div>
-        <div><small>First ${mach().noun}</small><b>${ps[0].power}<i>${u}</i></b></div>
+        <div><small>First ${baseMach().noun}</small><b>${ps[0].power}<i>${u}</i></b></div>
         <div><small>Change</small><b class="${prog.power > ps[0].power ? 'ok' : ''}">${prog.power >= ps[0].power ? '+' : ''}${prog.power - ps[0].power}<i>${u}</i></b></div>
       </div>
       ${ps.length > 1 ? `<div class="power-spark">${sparkSVG(ps.slice(-20).map(x => x.power))}</div>` : ''}
-      <p class="note">${mach().hr ? 'Each climb starts at the level you logged last time. Your heart rate decides where you go from there.' : unit === 'level'
-        ? `${mach().Nouns} that feel easy move you up a level once the next-morning check confirms them. Hard ones take a level off.`
-        : `${mach().Nouns} that feel easy add 5 W once the next-morning check confirms them. Hard ones take 5 W off.`}</p>
+      <p class="note">${baseMach().hr ? 'Each climb starts at the level you logged last time. Your heart rate decides where you go from there.' : unit === 'level'
+        ? `${baseMach().Nouns} that feel easy move you up a level once the next-morning check confirms them. Hard ones take a level off.`
+        : `${baseMach().Nouns} that feel easy add 5 W once the next-morning check confirms them. Hard ones take 5 W off.`}</p>
     </section>`;
 }
 
@@ -558,7 +636,7 @@ function progressHTML() {
   const now = Date.now();
   const bike = isBike();
   const prog = bike ? Bike.bikeProgression(state, now) : progression(state, now);
-  const info = bike ? Bike.bikeStage(prog.stage, mach().key) : stageInfo(prog.stage);
+  const info = bike ? Bike.bikeStage(prog.stage, baseMach().key) : stageInfo(prog.stage);
   const list = [...state.sessions].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const isRide = x => x.mode === 'bike';
 
@@ -586,14 +664,14 @@ function progressHTML() {
     return `<div class="bar${i === weeks.length - 1 ? ' cur' : ''}"><span class="bv">${v || ''}</span><i style="--p:${v / max}"></i><span class="bl">${label}</span></div>`;
   }).join('');
 
-  const planRows = (bike ? mach().stages : STAGES).map(s => {
+  const planRows = (bike ? baseMach().stages : STAGES).map(s => {
     const cls = prog.goal || s.n < prog.stage ? 'done' : s.n === prog.stage ? 'now' : '';
-    const mins = bike ? Math.round(Bike.bikeTotals(Bike.bikeSegments(s.n, mach().key)).totalSec / 60) : Math.round(planTotals(buildSegments(s.n, state.treadmill, units())).totalSec / 60);
+    const mins = bike ? Math.round(Bike.bikeTotals(Bike.bikeSegments(s.n, baseMach().key)).totalSec / 60) : Math.round(planTotals(buildSegments(s.n, state.treadmill, units())).totalSec / 60);
     return `<li class="${cls}"><b>${s.n}</b><span>${esc(s.name)}</span><em>${mins} min</em></li>`;
   }).join('');
 
   const allParts = [
-    allRides.n ? `<b>${allRides.n}</b> ${allRides.n === 1 ? mach().noun : mach().nouns} · <b>${Math.round(allRides.run / 60)}</b> min working` : '',
+    allRides.n ? `<b>${allRides.n}</b> cardio ${allRides.n === 1 ? 'session' : 'sessions'} · <b>${Math.round(allRides.run / 60)}</b> min working` : '',
     allRuns.n ? `<b>${allRuns.n}</b> ${allRuns.n === 1 ? 'run' : 'runs'} · <b>${Math.round(allRuns.run / 60)}</b> min running · <b>${distVal(allRuns.km).toFixed(1)}</b> ${dUnit()}` : '',
     `<b>${state.lifts.length}</b> ${state.lifts.length === 1 ? 'lift' : 'lifts'}`,
     `<b>${(allRuns.kcal + allRides.kcal + liftKcalAll).toLocaleString()}</b> kcal`,
@@ -602,25 +680,26 @@ function progressHTML() {
   return `
     ${headerHTML('Progress')}
     <section class="big-stage">
-      <div class="bs-num">${prog.stage}<small>/${bike ? mach().stages.length : MAX_STAGE}</small></div>
-      <div><span class="eyebrow">${bike ? `${mach().name} stage` : 'Current stage'}</span><p>${esc(info.name)}</p></div>
+      <div class="bs-num">${prog.stage}<small>/${bike ? baseMach().stages.length : MAX_STAGE}</small></div>
+      <div><span class="eyebrow">${bike ? `${baseMach().name} stage` : 'Current stage'}</span><p>${esc(info.name)}</p></div>
     </section>
-    ${roadHTML(prog.stage, prog.goal, bike)}
+    ${roadHTML(prog.stage, prog.goal, bike, baseMach())}
     <section class="group"><h2>This week</h2>
       <dl class="stats">
         ${bike
-          ? `<div><dt>${mach().Nouns}</dt><dd>${cur.rides.n}</dd></div><div><dt>Lifts</dt><dd>${cur.lifts}</dd></div><div><dt>${mach().doing}</dt><dd>${Math.round(cur.rides.run / 60)}<small>min</small></dd></div>`
+          ? `<div><dt>Cardio</dt><dd>${cur.rides.n}</dd></div><div><dt>Lifts</dt><dd>${cur.lifts}</dd></div><div><dt>Working</dt><dd>${Math.round(cur.rides.run / 60)}<small>min</small></dd></div>`
           : `<div><dt>Runs</dt><dd>${cur.runs.n}</dd></div><div><dt>Lifts</dt><dd>${cur.lifts}</dd></div><div><dt>Distance</dt><dd>${distVal(cur.runs.km).toFixed(1)}<small>${dUnit()}</small></dd></div>`}
         <div><dt>Burn</dt><dd>${cur.kcal}<small>kcal</small></dd></div>
       </dl>
     </section>
-    ${bike && mach().hr ? climbHTML() : ''}
+    ${bike && (state.bike.carries || state.sessions.some(isCarry)) ? safeHTML(carryProgressHTML) : ''}
+    ${bike && baseMach().hr ? climbHTML() : ''}
     ${bike ? powerHTML(prog) : ''}
     <section class="group">
       <div class="gh"><h2>Last 8 weeks</h2>
         <div class="seg small">
           <button data-act="metric" data-v="kcal" aria-pressed="${chartMetric === 'kcal'}">kcal</button>
-          <button data-act="metric" data-v="run" aria-pressed="${chartMetric === 'run'}">${bike ? mach().noun : 'run'} min</button>
+          <button data-act="metric" data-v="run" aria-pressed="${chartMetric === 'run'}">${bike ? 'cardio' : 'run'} min</button>
         </div>
       </div>
       <div class="chart">${bars}</div>
@@ -629,21 +708,21 @@ function progressHTML() {
       <p class="alltime">${allParts}</p>
     </section>
     <section class="group"><h2>Cardio history</h2>
-      ${list.map(cardioRowHTML).join('') || `<p class="note">No ${bike ? mach().nouns : 'runs'} yet. Your first one will show up here.</p>`}
+      ${list.map(cardioRowHTML).join('') || `<p class="note">No ${bike ? baseMach().nouns : 'runs'} yet. Your first one will show up here.</p>`}
     </section>
     ${safeHTML(strengthHTML)}
-    <section class="group"><h2>The ${bike ? mach().lc : 'run'} plan</h2>
+    <section class="group"><h2>The ${bike ? baseMach().lc : 'run'} plan</h2>
       <p class="note">${bike
-        ? mach().planNote
+        ? baseMach().planNote
         : 'Every run starts with a 5-minute brisk walk. You move up after 2 green runs in a row, repeat on amber, and drop back one on red.'}</p>
-      ${bike && prog.power ? `<p class="note">Your targets now, at every stage: ${TGT_ORDER.filter(z => mach().shown.includes(z)).map(z => `${Bike.ZONES[z].label.toLowerCase()} <b>${fmtP(zoneW(z, prog.power), bunit())}</b>`).join(' · ')}. They go up as your steady ${bunit() === 'level' ? 'level' : 'watts'} climb${bunit() === 'level' ? 's' : ''}.</p>` : ''}
+      ${bike && prog.power ? `<p class="note">Your targets now, at every stage: ${TGT_ORDER.filter(z => baseMach().shown.includes(z)).map(z => `${Bike.ZONES[z].label.toLowerCase()} <b>${fmtP(Bike.zoneTarget(z, prog.power, baseUnit(), baseMach().key), baseUnit())}</b>`).join(' · ')}. They go up as your steady ${baseUnit() === 'level' ? 'level' : 'watts'} climb${baseUnit() === 'level' ? 's' : ''}.</p>` : ''}
       <ol class="planlist">${planRows}</ol>
     </section>`;
 }
 
 function bikeSettingsHTML() {
   const bp = Bike.bikeProgression(state);
-  const unit = bunit(), U = Bike.UNITS[unit], m = mach();
+  const unit = baseUnit(), U = Bike.UNITS[unit], m = baseMach();
   const seg = [['level', 'Levels'], ['watts', 'Watts'], ['feel', 'By feel']].filter(([v]) => (m.units || ['level', 'watts', 'feel']).includes(v))
     .map(([v, l]) => `<button data-act="bike-unit" data-v="${v}" aria-pressed="${unit === v}">${l}</button>`).join('');
   const help = {
@@ -659,7 +738,41 @@ function bikeSettingsHTML() {
         <button class="btn" data-act="power-set">Set</button></div></label>
       <button class="btn wide" data-act="power-redo">Redo the setup ${m.noun} next time</button>` : ''}
     </section>
+    ${carrySettingsHTML()}
     ${m.hr ? hrSettingsHTML() : ''}`;
+}
+
+function carrySettingsHTML() {
+  const p = Bike.bikeProgression(state, Date.now(), 'carry'), u = units();
+  return `<section class="group"><h2>Farmer’s walks</h2>
+      ${toggleHTML('bike.carries', 'Farmer’s walks on Days B and C', `Off = ${esc(baseMach().name)} every day`)}
+      <label class="field"><span>Weight in each hand</span>
+        <div class="row power-row"><div class="inp"><input id="loadIn" type="number" inputmode="decimal" min="${Bike.CARRY_MIN[u]}" max="${Bike.CARRY_MAX[u]}" step="${u === 'imperial' ? 5 : 2.5}" value="${round1(p.load)}"><em>${wUnit()}</em></div>
+        <button class="btn" data-act="carry-load">Set</button></div>
+        <small>Goes up by itself as sessions come back green. Goal: ${fmtLoad(p.L.goal)} each hand, about three quarters of your body weight in all.</small></label>
+      <div class="field"><span>Rounds</span>
+        <div class="seg">${Bike.CARRY_STAGES.map(s => `<button data-act="carry-stage" data-v="${s.n}" aria-pressed="${s.n === p.stage}">${s.rounds}</button>`).join('')}</div>
+        <small>30 s walking, 30 s rest. Changing it by hand resets the green count.</small></div>
+    </section>`;
+}
+
+// Weight per hand, session by session, and every step to the goal.
+function carryProgressHTML() {
+  const p = Bike.bikeProgression(state, Date.now(), 'carry');
+  const first = p.loads[0]?.load ?? p.load, ch = round1(p.load - first);
+  const steps = Bike.carryPlan(p.L);
+  const now = Bike.carryAt(p, steps);
+  const rows = steps.map((s, i) => `<li class="${p.goal || i < now ? 'done' : i === now ? 'now' : ''}"><b>${i + 1}</b><span>${Bike.bikeStage(s.stage, 'carry').rounds} rounds</span><em>${fmtLoad(s.load)} each hand</em></li>`).join('');
+  return `<section class="group"><h2>Farmer’s walks</h2>
+      <div class="plank">
+        <div><small>Each hand</small><b>${round1(p.load)}<i>${wUnit()}</i></b></div>
+        <div><small>Rounds</small><b>${Bike.bikeStage(p.stage, 'carry').rounds}</b></div>
+        ${p.loads.length ? `<div><small>Since first</small><b class="${ch > 0 ? 'ok' : ''}">${ch >= 0 ? '+' : ''}${ch}<i>${wUnit()}</i></b></div>` : `<div><small>Goal</small><b>${round1(p.L.goal)}<i>${wUnit()}</i></b></div>`}
+      </div>
+      ${new Set(p.loads.map(x => x.load)).size > 1 ? `<div class="power-spark">${sparkSVG(p.loads.slice(-20).map(x => x.load))}</div>` : ''}
+      <p class="note">${Bike.MACHINES.carry.planNote}</p>
+      <ol class="planlist">${rows}</ol>
+    </section>`;
 }
 
 function hrSettingsHTML() {
@@ -725,9 +838,9 @@ function settingsHTML() {
 
     <section class="group"><h2>Cardio</h2>
       <div class="seg">
-        <button data-act="cardio" data-v="stairs" aria-pressed="${bike && mach().key === 'stairs'}">Stairs</button>
-        <button data-act="cardio" data-v="elliptical" aria-pressed="${bike && mach().key === 'elliptical'}">Elliptical</button>
-        <button data-act="cardio" data-v="bike" aria-pressed="${bike && mach().key === 'bike'}">Bike</button>
+        <button data-act="cardio" data-v="stairs" aria-pressed="${bike && baseMach().key === 'stairs'}">Stairs</button>
+        <button data-act="cardio" data-v="elliptical" aria-pressed="${bike && baseMach().key === 'elliptical'}">Elliptical</button>
+        <button data-act="cardio" data-v="bike" aria-pressed="${bike && baseMach().key === 'bike'}">Bike</button>
         <button data-act="cardio" data-v="run" aria-pressed="${!bike}">Run</button>
       </div>
       <p class="note">Each plan keeps its own stage and history, so you can switch back any time.</p>
@@ -812,8 +925,8 @@ function settingsHTML() {
     </section>
 
     <section class="group"><h2>Plan</h2>
-      <label class="field"><span>Current ${bike ? mach().lc : 'run'} stage</span>
-        <select id="stageSel">${(bike ? mach().stages : STAGES).map(s => `<option value="${s.n}" ${s.n === prog.stage ? 'selected' : ''}>Stage ${s.n}: ${esc(s.name)}</option>`).join('')}</select>
+      <label class="field"><span>Current ${bike ? baseMach().lc : 'run'} stage</span>
+        <select id="stageSel">${(bike ? baseMach().stages : STAGES).map(s => `<option value="${s.n}" ${s.n === prog.stage ? 'selected' : ''}>Stage ${s.n}: ${esc(s.name)}</option>`).join('')}</select>
         <small>Moving yourself by hand resets the green count.</small></label>
     </section>
 
@@ -870,7 +983,7 @@ function workoutHTML() {
   return `<div class="wk" data-type="warmup">
     <div class="wk-flash"></div>
     <header class="wk-top">
-      <div class="wk-id"><b>${wk.mode === 'bike' ? `${mach().label} · ` : ''}Stage ${wk.stage}</b><span id="wkEl">0:00</span></div>
+      <div class="wk-id"><b>${wk.machine === 'carry' ? mach().label : `${wk.mode === 'bike' ? `${mach().label} · ` : ''}Stage ${wk.stage}`}</b><span id="wkEl">0:00</span></div>
       ${TIME_SCALE > 1 ? `<span class="wk-fast">×${TIME_SCALE} test</span>` : ''}
       <button class="wk-end" data-act="wk-end">End</button>
     </header>
@@ -893,6 +1006,13 @@ function workoutHTML() {
 }
 
 function segHint(seg) {
+  if (wk?.machine === 'carry') {
+    const of = Bike.bikeStage(wk.stage, 'carry').rounds;
+    if (seg.type === 'warmup') return 'Easy walk to warm up. Set your dumbbells on a bench or rack.';
+    if (seg.type === 'ready') return 'Set your dumbbells on a bench or rack, not the floor. Ready now? Tap Skip.';
+    return seg.type === 'carry' ? `Round <b>${seg.round} of ${of}</b><br>Stand tall · short steps · keep breathing`
+      : `<b>${seg.round} of ${of}</b> done<br>Shake your hands out and breathe`;
+  }
   if (wk?.mode === 'bike') {
     const z = Bike.zoneOf(seg.type);
     if (wk.zone && seg.type === 'steady') return `${wk.power ? `Start at <b>level ${wk.power}</b>, then change` : 'Pick a level and change'} it to stay in your zone. ${mach().zones.steady.talk}`;
@@ -920,7 +1040,8 @@ async function startWorkout(c) {
   const w = new Workout(segs, { scale: TIME_SCALE });
   wk = {
     w, mode: c.bike ? 'bike' : 'run', stage: c.prog.stage, segs, power: c.power || null, unit: c.unit || null, setup: !!c.setup,
-    zone: c.zone || null, hr: c.bike && mach().hr ? newHr() : null,
+    machine: c.bike ? mach().key : null, load: c.load ?? null,
+    zone: c.zone || null, hr: c.bike && (mach().hr || mach().showHr) ? newHr() : null,
     startedAt: Date.now(), maxPain: 0, where: new Set(), endedForPain: false, col: -1, clock: '', snapAt: 0, timer: null,
   };
   w.on('cue', onCue);
@@ -959,7 +1080,9 @@ function hrUI() {
   const bpm = Hr.current(), z = wk.zone;
   const steady = wk.segs[Math.min(wk.w.idx, wk.segs.length - 1)]?.type === 'steady';
   let key, html;
-  if (!Hr.supported()) { key = 'na'; html = '<small>No armband on this phone: go by the talk test.</small>'; }
+  // Farmer's walks don't steer by heart rate, so there it only shows when an armband is on.
+  if (wk.machine === 'carry' && !Hr.connected()) { key = 'none'; html = ''; }
+  else if (!Hr.supported()) { key = 'na'; html = '<small>No armband on this phone: go by the talk test.</small>'; }
   else if (!Hr.connected()) { key = 'off'; html = '<button class="btn wk-hrbtn" data-act="hr-connect">♥ Connect armband</button>'; }
   else if (!bpm) { key = 'wait'; html = '<span class="wk-bpm">♥ …</span><small>Waiting for your heart rate</small>'; }
   else {
@@ -1007,6 +1130,7 @@ const hrSummary = (h, z) => (h && h.sec >= 30 ? {
 // Calories for a ride or climb (Dec 19): from your heart rate when there is
 // one, else the machine's screen if you typed it in, else effort rates.
 function bikeBurn(d, power) {
+  if (isCarry(d)) return { kcal: Bike.carryKcal(d.byType, d.load, d.weight, d.units), from: 'effort' };
   const hk = d.hr?.avg ? Bike.hrKcal(d.hr.avg, d.totalSec, d.weight, d.units, state.hr.age) : null;
   if (hk !== null) return { kcal: hk, from: 'hr' };
   if (d.kcalBike != null) return { kcal: d.kcalBike, from: 'screen' };
@@ -1016,7 +1140,7 @@ function bikeBurn(d, power) {
 function snapshot() {
   const w = wk.w;
   return {
-    kind: 'workout', mode: wk.mode, stage: wk.stage, segs: wk.segs, power: wk.power, unit: wk.unit, setup: wk.setup, startedAt: wk.startedAt,
+    kind: 'workout', mode: wk.mode, machine: wk.machine, load: wk.load, stage: wk.stage, segs: wk.segs, power: wk.power, unit: wk.unit, setup: wk.setup, startedAt: wk.startedAt,
     spent: { ...w.spent }, byType: { ...w.byType }, pos: w.pos, maxPain: wk.maxPain, where: [...wk.where], hr: wk.hr, zone: wk.zone,
   };
 }
@@ -1034,7 +1158,7 @@ function updateWorkoutUI() {
   $('#wkEl').textContent = fmtElapsed(w.pos);
   $('#wkLeft').textContent = `${fmtClock(w.total - w.pos)} left`;
   const hh = wk.hr;
-  const hk = hh && hh.sec >= 30 ? Bike.hrKcal(hh.sum / hh.sec, Object.values(msToSec(w.byType)).reduce((a, b) => a + b, 0), state.profile.weight, units(), state.hr.age) : null;
+  const hk = wk.machine === 'carry' ? Bike.carryKcal(msToSec(w.byType), wk.load, state.profile.weight, units()) : hh && hh.sec >= 30 ? Bike.hrKcal(hh.sum / hh.sec, Object.values(msToSec(w.byType)).reduce((a, b) => a + b, 0), state.profile.weight, units(), state.hr.age) : null;
   const k = hk ?? (wk.mode === 'bike'
     ? Bike.bikeKcal(msToSec(w.byType), wk.unit === 'watts' ? wk.power : null, state.profile.weight, units(), mach().key)
     : sessionTotals({ runSec: w.spent.run / 1000, walkSec: w.spent.walk / 1000 }, state.treadmill, state.profile.weight, units()).kcal);
@@ -1060,13 +1184,37 @@ function onSegment(i) {
   $('#wkTarget').textContent = segTarget(seg);
   $('#wkHint').innerHTML = segHint(seg);
   const nx = wk.segs[i + 1];
-  const nxW = nx && wk.mode === 'bike' ? zoneW(Bike.zoneOf(nx.type), wk.power, wk.unit) : null;
+  const nxW = nx && wk.mode === 'bike' && wk.machine !== 'carry' ? zoneW(Bike.zoneOf(nx.type), wk.power, wk.unit) : null;
   $('#wkNext').textContent = nx ? `Next · ${TYPE_LABEL[nx.type]} ${fmtClock(nx.sec * 1000)}${nxW ? ` · ${fmtP(nxW, wk.unit)}` : ''}` : 'Last block';
-  setTheme({ run: THEME.run, walk: THEME.walk, steady: THEME.steady, strong: THEME.strong, hard: THEME.hard, easy: THEME.ezone }[seg.type] || THEME.easy);
+  setTheme({ run: THEME.run, walk: THEME.walk, steady: THEME.steady, strong: THEME.strong, hard: THEME.hard, easy: THEME.ezone, carry: THEME.steady, rest: THEME.ezone }[seg.type] || THEME.easy);
   syncMetro();
 }
 
+// Phone locked or in your pocket mid-workout: the browser pauses the timer, but
+// sound queued on the audio clock still plays (same trick as the lift rests).
+// So every cue left goes on that clock, and comes off again when you look.
+function queueWkCues() {
+  const w = wk?.w;
+  if (!w || wk.queued || w.paused || !w.running) return;
+  const at = c => Date.now() + (c.at - w.pos) / TIME_SCALE;
+  const name = c => (c.kind === 'countdown' ? (state.audio.beeps ? 'countdown' : null)
+    : c.kind === 'done' ? (state.audio.voice ? 'done' : null)
+    : c.kind === 'voice' && state.audio.voice && !(c.update && !state.audio.updates) ? c.clip : null);
+  wk.queued = new Map();
+  for (const c of w.cues.slice(w.ci)) {
+    const n = name(c), h = n && audio.schedule(n, at(c));
+    if (h) wk.queued.set(c, h);
+  }
+}
+
+function unqueueWkCues() {
+  if (!wk?.queued) return;
+  for (const h of wk.queued.values()) if (Date.now() < h.at) audio.cancel(h);
+  wk.queued = null;
+}
+
 function onCue(c) {
+  if (wk?.queued?.has(c)) return;   // already played on the audio clock
   if (c.kind === 'countdown') audio.countdown();
   else if (c.kind === 'vibe') audio.vibrate(WORK_TYPES.includes(c.type) ? [400, 150, 400] : [150, 100, 150, 100, 150]);
   else if (c.kind === 'voice') {
@@ -1131,12 +1279,15 @@ function draftFrom(x) {
 
 function bikeDraftFrom(x) {
   const byType = msToSec(x.byType);
+  const machine = x.machine || baseMach().key;
+  const carry = machine === 'carry';
   const workSec = Object.entries(byType).filter(([k]) => Bike.isWork(k)).reduce((a, [, v]) => a + v, 0);
   const plannedWorkSec = x.segs.filter(s => Bike.isWork(s.type)).reduce((a, s) => a + s.sec, 0);
   return {
     id: uid(),
     mode: 'bike',
-    machine: mach().key,
+    machine,
+    ...(carry ? { load: x.load, target: x.load, rounds: Math.round((byType.carry || 0) / Bike.CARRY_ON), plannedRounds: x.segs.filter(s => s.type === 'carry').length } : {}),
     at: new Date(x.startedAt).toISOString(),
     endedAt: new Date().toISOString(),
     stage: x.stage,
@@ -1159,14 +1310,14 @@ function bikeDraftFrom(x) {
     hr: hrSummary(x.hr, x.zone),
     zone: x.zone ? { low: x.zone.low, high: x.zone.high } : null,
     floors: null,
-    unit: x.unit || bunit(),
-    watts: (x.unit || bunit()) === 'watts',
+    unit: x.unit || Bike.unitOf(state, machine),
+    watts: (x.unit || Bike.unitOf(state, machine)) === 'watts',
     units: units(),
     weight: state.profile.weight,
   };
 }
 
-const checkinFor = d => (d.mode === 'bike' ? bikeCheckinHTML() : checkinHTML());
+const checkinFor = d => (isCarry(d) ? carryCheckinHTML() : d.mode === 'bike' ? bikeCheckinHTML() : checkinHTML());
 
 function finishWorkout(natural) {
   if (!wk) return;
@@ -1175,7 +1326,7 @@ function finishWorkout(natural) {
   clearInterval(wk.timer);
   audio.metroStop();
   releaseWakeLock();
-  const x = { stage: wk.stage, segs: wk.segs, startedAt: wk.startedAt, spent: w.spent, byType: w.byType, power: wk.power, unit: wk.unit, setup: wk.setup, maxPain: wk.maxPain, where: [...wk.where], endedForPain: wk.endedForPain, hr: wk.hr, zone: wk.zone };
+  const x = { machine: wk.machine, load: wk.load, stage: wk.stage, segs: wk.segs, startedAt: wk.startedAt, spent: w.spent, byType: w.byType, power: wk.power, unit: wk.unit, setup: wk.setup, maxPain: wk.maxPain, where: [...wk.where], endedForPain: wk.endedForPain, hr: wk.hr, zone: wk.zone };
   draft = wk.mode === 'bike' ? bikeDraftFrom(x) : draftFrom(x);
   wk = null;
   store.saveActive({ kind: 'draft', startedAt: draft.at, draft });
@@ -1188,12 +1339,12 @@ function finishWorkout(natural) {
 function hurtHTML() {
   const p = hurt.pain;
   const bike = wk?.mode === 'bike';
-  return `<h3>${bike ? 'Ease right off' : 'Slow to a walk'}</h3>
+  return `<h3>${wk?.machine === 'carry' ? 'Put the weights down' : bike ? 'Ease right off' : 'Slow to a walk'}</h3>
     <p>${bike ? mach().ease : 'Bring the treadmill down to walking speed.'} The timer is paused.</p>
     <span class="eyebrow">How bad is it right now?</span>
     <div class="painpad">${[...Array(11)].map((_, n) => `<button class="pp ${zone(n)}" data-act="hurt-pain" data-v="${n}" aria-pressed="${p === n}">${n}</button>`).join('')}</div>
     <span class="eyebrow">Where?</span>
-    <div class="chips">${WHERE.map(x => `<button class="chip" data-act="hurt-where" data-v="${x}" aria-pressed="${hurt.where.has(x)}">${x}</button>`).join('')}</div>
+    <div class="chips">${(wk?.machine === 'carry' ? CARRY_WHERE : WHERE).map(x => `<button class="chip" data-act="hurt-where" data-v="${x}" aria-pressed="${hurt.where.has(x)}">${x}</button>`).join('')}</div>
     ${p >= 5 ? `<p class="stop">That’s a red day. Stop here${bike ? '' : ', walk it off,'} and log it.</p>` : ''}
     ${p >= 3 && p < 5 ? `<p class="note warn">${bike ? mach().easeShort : 'Walk'} for a minute. If it settles, carry on. If it doesn’t, end it here.</p>` : ''}
     <div class="sheet-btns">
@@ -1261,6 +1412,109 @@ function checkinHTML() {
     </section>
 
     <button class="start inline" data-act="ci-save"><span>Save</span></button>
+  </div>`;
+}
+
+function carryCheckinHTML() {
+  const d = draft, u = d.units;
+  return `<div class="ci">
+    <header class="ci-head">
+      <span class="eyebrow">Farmer’s walk · ${fmtTime(d.at)}</span>
+      <h1>How did that go?</h1>
+      <dl class="stats">
+        <div><dt>Time</dt><dd>${Math.round(d.totalSec / 60)}<small>min</small></dd></div>
+        <div><dt>Rounds</dt><dd>${d.rounds}<small>/${d.plannedRounds}</small></dd></div>
+        <div><dt>Burn</dt><dd id="ciK">${bikeBurn(d).kcal}<small>kcal</small></dd></div>
+        ${d.hr?.avg ? `<div><dt>Heart</dt><dd>${d.hr.avg}<small>bpm</small></dd></div>` : ''}
+      </dl>
+      ${d.completed ? '' : '<p class="note warn" style="margin:14px 0 0">You stopped short, so this one can’t count as green. That’s fine.</p>'}
+    </header>
+
+    <section class="q"><h2>Weight in each hand</h2>
+      <p class="note">What you really carried. Your next session builds on it.</p>
+      <div class="inp ci-w"><input id="ciLoad" type="number" inputmode="decimal" min="${Bike.CARRY_MIN[u]}" max="${Bike.CARRY_MAX[u]}" step="0.5" value="${round1(d.load)}"><em>${u === 'imperial' ? 'lb' : 'kg'}</em></div>
+    </section>
+
+    <section class="q"><h2>How was your grip?</h2>
+      <div class="choices">
+${[['easy', 'Easy', 'Could have gone heavier'], ['ok', 'Held on', 'Every round, start to finish'], ['hard', 'Gave out', 'Put them down early']].map(([v, t, s]) => `        <button class="choice" data-act="ci-effort" data-v="${v}" aria-pressed="${d.effort === v}"><b>${t}</b><small>${s}</small></button>`).join('\n')}
+      </div>
+    </section>
+
+    <section class="q"><h2>Worst pain during it</h2>
+      <p class="note">0 = nothing at all. Count any ache: back, shoulders, hips, knees. Tired forearms don’t count.</p>
+      <div class="painpad">${[...Array(11)].map((_, n) => `<button class="pp ${zone(n)}" data-act="ci-pain" data-v="${n}" aria-pressed="${d.pain === n}">${n}</button>`).join('')}</div>
+      <div class="scale-key"><span class="g">0–2 fine</span><span class="a">3–4 careful</span><span class="r">5+ stop</span></div>
+    </section>
+
+    <section class="q" id="ciWhere" ${d.pain ? '' : 'hidden'}><h2>Where?</h2>
+      <div class="chips">${CARRY_WHERE.map(x => `<button class="chip" data-act="ci-where" data-v="${x}" aria-pressed="${d.where.includes(x)}">${x}</button>`).join('')}</div>
+      <div class="chips flags">
+        <button class="chip" data-act="ci-flag" data-v="worseDuring" aria-pressed="${d.worseDuring}">Got worse as I kept going</button>
+      </div>
+    </section>
+
+    <section class="q"><h2>Notes <small>optional</small></h2>
+      <textarea id="ciNotes" rows="2" maxlength="500" placeholder="${Bike.MACHINES.carry.notesHint}">${esc(d.notes)}</textarea>
+    </section>
+
+    <button class="start inline" data-act="ci-save"><span>Save</span></button>
+  </div>`;
+}
+
+const loadOk = (v, u) => v >= Bike.CARRY_MIN[u] && v <= Bike.CARRY_MAX[u];
+
+function saveCarry(d) {
+  const el = $('#ciLoad'), v = Number(el.value);
+  if (el.value === '' || !loadOk(v, d.units)) return toast(`Enter the weight in each hand, ${Bike.CARRY_MIN[d.units]} to ${Bike.CARRY_MAX[d.units]}`);
+  d.load = v;
+  d.notes = $('#ciNotes').value.trim().slice(0, 500);
+  if (d.pain === 0) { d.where = []; d.worseDuring = false; }
+  const burn = bikeBurn(d);
+  d.kcal = burn.kcal; d.kcalFrom = burn.from;
+  d.prelim = prelimColor(d);
+  const before = Bike.bikeProgression(state, Date.now(), 'carry');
+  state.sessions.push(d);
+  persist();
+  store.clearActive();
+  draft = null;
+  afterLiftDay = null;
+  showScreen(carryResultHTML(d, before));
+}
+
+function carryResultHTML(s, before) {
+  const c = s.prelim;
+  const sim = JSON.parse(JSON.stringify(state));
+  if (c !== 'red') sim.sessions.find(x => x.id === s.id).morning = 'same';
+  const after = Bike.bikeProgression(sim, Date.now(), 'carry');
+  const next = `<b>${carryName(after)}</b>`;
+  let title, body;
+  if (c === 'green') {
+    title = 'Green';
+    if (after.goal && !before.goal) body = 'If tomorrow morning feels normal, that’s two full sessions at your goal weight. <b>Goal reached.</b>';
+    else if (after.goal) body = 'Another full session at your goal weight. Tomorrow morning’s check-in confirms it.';
+    else if (after.streak === 0) body = `If you feel normal tomorrow morning, you move up to ${next}.`;
+    else body = `Every round held. Tomorrow morning’s check-in confirms it, then one more green moves you up to <b>${carryName(after.up || after)}</b>.`;
+  } else if (c === 'amber') {
+    title = 'Amber';
+    const why = !s.completed ? 'You stopped before the last round. ' : s.pain >= 3 ? `Pain reached ${s.pain}/10. ` : 'Your grip gave out. ';
+    body = `${why}Next time you repeat ${next}. That’s the plan working, not a setback.`;
+  } else {
+    title = 'Red';
+    body = `Take 2 days off farmer’s walks. Easy walking is fine. Next time drops back to ${next}. If the pain lasts more than a few days or gets worse, get it checked by a physio.`;
+  }
+  return `<div class="result ${c}">
+    <div class="orb"></div>
+    <span class="eyebrow">Farmer’s walk logged</span>
+    <h1>${title}</h1>
+    <p>${body}</p>
+    <dl class="stats">
+      <div><dt>Rounds</dt><dd>${s.rounds}</dd></div>
+      <div><dt>Each hand</dt><dd>${round1(s.load)}<small>${s.units === 'imperial' ? 'lb' : 'kg'}</small></dd></div>
+      <div><dt>Burn</dt><dd>${s.kcal}<small>kcal</small></dd></div>
+      <div><dt>Pain</dt><dd>${s.pain}<small>/10</small></dd></div>
+    </dl>
+    ${afterRunHTML()}
   </div>`;
 }
 
@@ -1342,7 +1596,7 @@ function bikeResultHTML(s, before) {
   if (c === 'green') {
     const sim = JSON.parse(JSON.stringify(state));
     sim.sessions.find(x => x.id === s.id).morning = 'same';
-    const after = Bike.bikeProgression(sim);
+    const after = Bike.bikeProgression(sim, Date.now(), m.key);
     title = 'Green';
     if (after.goal && !before.goal) body = `If tomorrow morning feels normal, that’s your second green ${m.noun} at stage ${top}. <b>Goal reached.</b>`;
     else if (after.stage > before.stage) body = `If you feel normal tomorrow morning, you move up to <b>Stage ${after.stage}: ${esc(Bike.bikeStage(after.stage, m.key).name)}</b>.`;
@@ -1413,8 +1667,17 @@ function resultHTML(s, before) {
   </div>`;
 }
 
-function celebrate(stage, bike = false) {
-  if (stage) {
+function celebrate(stage, bike = false, key = machKey(), carry = null) {
+  const mach = () => Bike.MACHINES[key];
+  if (carry) {
+    openSheet(`<div class="celebrate">
+      <span class="eyebrow">${carry.goal ? 'Goal reached' : 'Moving up'}</span>
+      <div class="cel-num">${carry.more ? `${Bike.bikeStage(carry.stage, 'carry').rounds} rounds` : fmtLoad(carry.load)}</div>
+      <p>${carry.goal ? `Two full sessions: ${carryName(carry)}` : carryName(carry)}</p>
+      ${matrixHTML(Bike.bikeSegments(carry.stage, 'carry', { afterLift: true }))}
+      <button class="btn primary wide" data-act="sheet-close">Let’s go</button>
+    </div>`);
+  } else if (stage) {
     openSheet(`<div class="celebrate">
       <span class="eyebrow">Unlocked</span>
       <div class="cel-num">Stage ${stage}</div>
@@ -1463,6 +1726,11 @@ function liftCtx(now = Date.now()) {
   const r = sortedCardio().at(-1);
   st.legsRest = !!r && finalColor(r) === 'red' && (r.where || []).some(w => LEG_PAIN.includes(w));
   st.legsRestAfter = nounOf(r);
+  // A red farmer's walk that hurt your back or shoulders counts for the next lift too.
+  if (isCarry(r) && finalColor(r) === 'red' && Date.parse(r.at) > (st.lastT ?? 0)) {
+    if ((r.where || []).includes('Back')) st.reset = true;
+    if ((r.where || []).includes('Shoulder')) st.shoulders = 'painful';
+  }
   if (store.TEST) st.liftedToday = false;   // so a lift you logged today can't block trying new things
   return st;
 }
@@ -2158,7 +2426,8 @@ const cardioToday = () => { const r = sortedCardio().at(-1); return !!r && daysB
 // After a lift-first workout: straight on to the cardio.
 function cardioNextHTML() {
   const c = cardioCtx(Date.now(), { afterLift: true });
-  return `<button class="start inline lift-go" data-act="cardio-after"><span>${esc(mach().label)}</span><small>Stage ${c.prog.stage} · ${c.totalMin} min</small></button>
+  return `<button class="start inline lift-go" data-act="cardio-after"><span>${c.carry ? 'Carry' : esc(mach().label)}</span><small>${c.carry ? `Farmer’s walks · ${c.rounds} × ${fmtLoad(c.load)}` : `Stage ${c.prog.stage}`} · ${c.totalMin} min</small></button>
+    ${cardioPick().swap ? `<p class="note">${SWAP_WHY[cardioPick().swap]}</p>` : ''}
     <div class="row after-run"><button class="btn ghost" data-act="result-done">Done for today</button></div>`;
 }
 
@@ -2354,11 +2623,11 @@ async function changeStage(n, el) {
   const bike = isBike();
   const prog = bike ? Bike.bikeProgression(state) : progression(state);
   if (n === prog.stage) return;
-  const name = bike ? Bike.bikeStage(n, mach().key).name : stageInfo(n).name;
+  const name = bike ? Bike.bikeStage(n, baseMach().key).name : stageInfo(n).name;
   const ok = await ask(`Move to stage ${n}?`, `${esc(name)}. Your green count starts again from zero.`,
     [{ label: 'Cancel', value: false }, { label: 'Move', value: true, cls: 'primary' }]);
   if (!ok) { el.value = String(prog.stage); return; }
-  (bike ? state.bike.overrides : state.overrides).push({ at: new Date().toISOString(), stage: n, ...(bike ? { machine: mach().key } : {}) });
+  (bike ? state.bike.overrides : state.overrides).push({ at: new Date().toISOString(), stage: n, ...(bike ? { machine: baseMach().key } : {}) });
   persist();
   render();
   toast(`Now on stage ${n}`);
@@ -2462,7 +2731,8 @@ const actions = {
     const s = state.sessions.find(needsMorning);
     if (!s) return;
     const bike = s.mode === 'bike';
-    const prog = bike ? Bike.bikeProgression : progression;
+    const key = s.machine || 'bike';
+    const prog = bike ? st => Bike.bikeProgression(st, Date.now(), key) : progression;
     const before = prog(state);
     s.morning = el.dataset.v;
     s.morningAt = new Date().toISOString();
@@ -2470,13 +2740,15 @@ const actions = {
     const after = prog(state);
     const c = finalColor(s);
     render();
-    if (after.goal && !before.goal) celebrate(null, bike);
-    else if (after.stage > before.stage) celebrate(after.stage, bike);
+    const moved = key === 'carry' && c === 'green' && ((after.goal && !before.goal) || (after.streak === 0 && !after.goal));
+    if (moved) celebrate(null, true, key, { ...after, more: after.stage > before.stage });
+    else if (after.goal && !before.goal) celebrate(null, bike, key);
+    else if (after.stage > before.stage) celebrate(after.stage, bike, key);
     else if (c === 'green') {
-      const pw = bike && after.power && before.power && after.power > before.power ? (bunit() === 'level' ? ` Steady level up to ${after.power}.` : ` Steady power up to ${after.power} W.`) : '';
+      const pw = bike && after.power && before.power && after.power > before.power ? (after.unit === 'level' ? ` Steady level up to ${after.power}.` : ` Steady power up to ${after.power} W.`) : '';
       toast(`<b>Green confirmed.</b>${after.streak === 1 ? ' One more to move up.' : ''}${pw}`);
-    } else if (c === 'amber') toast('<b>Amber.</b> Same stage next time.');
-    else toast(`<b>Red.</b> Rest ${bike ? '2 days' : '2–3 days'}. Dropping back one stage.`, 4500);
+    } else if (c === 'amber') toast(`<b>Amber.</b> Same ${key === 'carry' ? 'weight and rounds' : 'stage'} next time.`);
+    else toast(`<b>Red.</b> Rest ${bike ? '2 days' : '2–3 days'}. Dropping back one ${key === 'carry' ? 'step' : 'stage'}.`, 4500);
   },
 
   async install() {
@@ -2492,7 +2764,7 @@ const actions = {
     if (!a) return render();
     if (a.kind === 'draft') draft = a.draft;
     else {
-      const x = { stage: a.stage, segs: a.segs, startedAt: a.startedAt, spent: a.spent, byType: a.byType, power: a.power, unit: a.unit, setup: a.setup, maxPain: a.maxPain, where: a.where, endedForPain: false, hr: a.hr, zone: a.zone };
+      const x = { machine: a.machine, load: a.load, stage: a.stage, segs: a.segs, startedAt: a.startedAt, spent: a.spent, byType: a.byType, power: a.power, unit: a.unit, setup: a.setup, maxPain: a.maxPain, where: a.where, endedForPain: false, hr: a.hr, zone: a.zone };
       draft = a.mode === 'bike' ? bikeDraftFrom(x) : draftFrom(x);
       store.saveActive({ kind: 'draft', startedAt: draft.at, draft });
     }
@@ -2619,7 +2891,8 @@ const actions = {
     const d = draft;
     if (!d) return;
     if (d.pain === null) return toast('Pick your worst pain, 0 to 10');
-    if (!d.effort) return toast('Pick how hard it felt');
+    if (!d.effort) return toast(isCarry(d) ? 'Pick how your grip was' : 'Pick how hard it felt');
+    if (isCarry(d)) return saveCarry(d);
     if (d.mode === 'bike') {
       const unit = Bike.sessionUnit(d), U = Bike.UNITS[unit];
       const wIn = $('#ciW');
@@ -2655,7 +2928,8 @@ const actions = {
       const burn = bikeBurn(d, d.setPower || d.power);
       d.kcal = burn.kcal; d.kcalFrom = burn.from;
       d.prelim = prelimColor(d);
-      const before = Bike.bikeProgression(state);
+      const before = Bike.bikeProgression(state, Date.now(), d.machine);
+      afterLiftDay = null;
       state.sessions.push(d);
       persist();
       store.clearActive();
@@ -2681,6 +2955,7 @@ const actions = {
   },
 
   'result-done'() {
+    afterLiftDay = null;
     hideScreen();
     view = 'today';
     render();
@@ -2705,7 +2980,7 @@ const actions = {
     if (v !== 'run') state.bike.machine = v;
     persist();
     render();
-    toast(`Cardio: <b>${isBike() ? mach().lc : 'treadmill run'}</b>`);
+    toast(`Cardio: <b>${isBike() ? baseMach().lc : 'treadmill run'}</b>`);
   },
 
   async 'test-refresh'() {
@@ -2720,27 +2995,45 @@ const actions = {
     state.bike[Bike.unitKey(state)] = el.dataset.v;
     persist();
     render();
-    toast(bunit() === 'feel' ? `${mach().name}: going <b>by feel</b>` : `${mach().name} targets in <b>${bunit() === 'level' ? 'levels' : 'watts'}</b>`);
+    toast(baseUnit() === 'feel' ? `${baseMach().name}: going <b>by feel</b>` : `${baseMach().name} targets in <b>${baseUnit() === 'level' ? 'levels' : 'watts'}</b>`);
   },
 
   'power-set'() {
-    const unit = bunit(), U = Bike.UNITS[unit];
+    const unit = baseUnit(), U = Bike.UNITS[unit];
     const v = Number($('#powerIn').value);
     if (!U || !(v >= U.min && v <= U.max)) return toast(unit === 'level' ? `Enter a level from ${U.min} to ${U.max}` : `Enter watts from ${U.min} to ${U.max}`);
-    state.bike.overrides.push({ at: new Date().toISOString(), power: Math.round(v), unit, machine: mach().key });
+    state.bike.overrides.push({ at: new Date().toISOString(), power: Math.round(v), unit, machine: baseMach().key });
     persist();
     render();
     toast(`${unit === 'level' ? 'Steady level' : 'Steady power'} set to <b>${fmtP(Math.round(v), unit)}</b>`);
   },
 
-  async 'power-redo'() {
-    const ok = await ask(`Redo the setup ${mach().noun}?`, bunit() === 'level' ? `Your next ${mach().noun} finds your steady level again by feel, and you’ll enter the level afterwards.` : 'Your next ride finds your steady power again by feel, and you’ll enter the watts afterwards.',
-      [{ label: 'Cancel', value: false }, { label: 'Redo it', value: true, cls: 'primary' }]);
-    if (!ok) return;
-    state.bike.overrides.push({ at: new Date().toISOString(), power: null, unit: bunit(), machine: mach().key });
+  'carry-load'() {
+    const u = units(), v = Number($('#loadIn').value);
+    if (!loadOk(v, u)) return toast(`Enter a weight from ${Bike.CARRY_MIN[u]} to ${Bike.CARRY_MAX[u]}`);
+    state.bike.overrides.push({ at: new Date().toISOString(), machine: 'carry', load: v, units: u });
     persist();
     render();
-    toast(`Next ${mach().noun} is a setup ${mach().noun}`);
+    toast(`Farmer’s walks: <b>${fmtLoad(v)}</b> each hand`);
+  },
+
+  'carry-stage'(el) {
+    const n = Number(el.dataset.v);
+    if (n === Bike.bikeProgression(state, Date.now(), 'carry').stage) return;
+    state.bike.overrides.push({ at: new Date().toISOString(), machine: 'carry', stage: n });
+    persist();
+    render();
+    toast(`Farmer’s walks: <b>${Bike.bikeStage(n, 'carry').rounds} rounds</b>`);
+  },
+
+  async 'power-redo'() {
+    const ok = await ask(`Redo the setup ${baseMach().noun}?`, baseUnit() === 'level' ? `Your next ${baseMach().noun} finds your steady level again by feel, and you’ll enter the level afterwards.` : 'Your next ride finds your steady power again by feel, and you’ll enter the watts afterwards.',
+      [{ label: 'Cancel', value: false }, { label: 'Redo it', value: true, cls: 'primary' }]);
+    if (!ok) return;
+    state.bike.overrides.push({ at: new Date().toISOString(), power: null, unit: baseUnit(), machine: baseMach().key });
+    persist();
+    render();
+    toast(`Next ${baseMach().noun} is a setup ${baseMach().noun}`);
   },
 
   set(el) {
@@ -3334,6 +3627,7 @@ const actions = {
     persist();
     store.clearLift();
     ls = null;
+    afterLiftDay = s.cardioAfter ? { day: s.day, t: Date.now() } : null;
     showScreen(liftResultHTML(s));
   },
 };
@@ -3374,6 +3668,11 @@ document.addEventListener('input', e => {
     el.classList.toggle('bad', el.value !== '' && !ok);
     $('#countRead').innerHTML = ok ? countReadHTML(n * 4)
       : el.value === '' ? countReadHTML(null) : '<p class="note warn">That’s outside the usual 25–55 range. Try counting again.</p>';
+    return;
+  }
+  if (el.id === 'ciLoad' && isCarry(draft)) {
+    const v = Number(el.value);
+    $('#ciK').innerHTML = `${bikeBurn({ ...draft, load: loadOk(v, draft.units) ? v : draft.load }).kcal}<small>kcal</small>`;
     return;
   }
   if (draft?.mode === 'bike' && ['ciW', 'ciCal', 'ciHr'].includes(el.id)) {
@@ -3447,6 +3746,7 @@ document.addEventListener('visibilitychange', () => {
       requestWakeLock();
       audio.resume();
       loop();
+      unqueueWkCues();
     } else if (ls && lsTimer) {
       requestWakeLock();
       audio.resume();
@@ -3457,6 +3757,7 @@ document.addEventListener('visibilitychange', () => {
     }
   } else if (wk) {
     store.saveActive(snapshot());
+    queueWkCues();
   } else if (ls) {
     saveLs();
     queueRestCues();

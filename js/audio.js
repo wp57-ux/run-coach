@@ -44,6 +44,12 @@ export const CLIPS = {
   scool: 'Cool down. Easy steps.',
   hrhigh: 'Heart rate is high. Drop a level.',
   hrlow: 'Heart rate is low. Up a level.',
+  fwwarm: 'Warm up. Easy walk, no weights.',
+  fwset: 'Get your dumbbells ready.',
+  fwgo: 'Pick them up. Walk tall.',
+  fwlast: 'Last round. Pick them up.',
+  fwrest: 'Put them down. Rest.',
+  tensec: 'Ten seconds.',
 };
 
 const RATE = 22050;
