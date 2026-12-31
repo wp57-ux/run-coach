@@ -13,8 +13,19 @@
 //   dir      -1 when a bigger number makes it easier (assisted machines, bar notches)
 //   alts     choices behind the Swap button
 //   incLb    weight step in lb, when it isn't the usual 5 (small dumbbells)
+//   gear     which weights exist for it at the gym (GEAR below)
 //   bigRest  a big lift that leaves you out of breath: rests at least 90 s
 //   backup   a stand-in for a busy machine: swapping to it lasts one workout
+
+// Dec 31: the weights that really exist at the gym, in lb, so the app never
+// asks for one you can't load. `add` is the small weight that hooks onto a stack.
+const ADD_ON = 'For an in-between weight, hook the small 5 lb weight onto the stack.';
+export const GEAR = {
+  ezbar: { from: 20, to: 110, step: 10 },
+  legpress: { from: 20, to: 500, step: 20, add: 5, note: ADD_ON },
+  cable: { from: 5, to: 200, step: 7.5, add: 5, note: ADD_ON },
+  stack: { note: ADD_ON },                       // plain 5 lb steps
+};
 
 export const EX = {
   chestpress: {
@@ -28,7 +39,7 @@ export const EX = {
     why: 'A thicker mid-back and better posture. It pulls your shoulders back and balances all the pressing, which your rotator cuffs need. The pad keeps your low back out of it.',
   },
   legpress: {
-    name: 'Leg press', fig: 'legpress', reps: [10, 15], bigRest: true, back: 'load', safe: 'legext', alts: ['legext'], tempo: '3 s down',
+    name: 'Leg press', fig: 'legpress', reps: [10, 15], gear: 'legpress', bigRest: true, back: 'load', safe: 'legext', alts: ['legext'], tempo: '3 s down',
     cue: 'Feet mid-to-high on the plate. Only go as deep as you can without your tailbone curling off the seat. Lower slowly, about 3 seconds: it builds the strength for long downhills.',
     why: 'Quads and glutes. Strong quads help with front-of-knee pain, one of your running trouble spots.',
   },
@@ -53,7 +64,7 @@ export const EX = {
     why: 'Front and side shoulders, for fuller shoulders and overhead strength.',
   },
   pulldown: {
-    name: 'Lat pulldown', fig: 'pulldown', reps: [8, 12], alts: ['assistpullup'],
+    name: 'Lat pulldown', fig: 'pulldown', reps: [8, 12], gear: 'stack', alts: ['assistpullup'],
     cue: 'Pull the bar to your upper chest, elbows down toward your ribs. Don’t lean way back.',
     why: 'Lats, the muscles that give your back a V-shape and make your waist look narrower. Builds pulling strength.',
   },
@@ -63,7 +74,7 @@ export const EX = {
     why: 'Glutes: the biggest muscles supporting your pelvis and low back. They shape your backside and help your running.',
   },
   facepull: {
-    name: 'Face pull', fig: 'facepull', reps: [12, 15], alts: ['revpec'],
+    name: 'Face pull', fig: 'facepull', reps: [12, 15], gear: 'cable', alts: ['revpec'],
     cue: 'Rope at face height. Pull toward your eyes with your elbows high, and finish with your hands turned out.',
     why: 'Rear shoulders and the rotator cuff muscles that turn your arm out. Directly good for your shoulders and your posture.',
   },
@@ -108,7 +119,7 @@ export const EX = {
     why: 'Biceps, forearms and grip.',
   },
   pushdown: {
-    name: 'Cable triceps pushdown', fig: 'pushdown', reps: [10, 15], alts: ['sapushdown'],
+    name: 'Cable triceps pushdown', fig: 'pushdown', reps: [10, 15], gear: 'cable', alts: ['sapushdown'],
     cue: 'Elbows pinned to your sides. Push the rope down until your arms are straight, then spread it apart.',
     why: 'Triceps make up about two-thirds of your upper arm, so they matter most for arm size.',
   },
@@ -189,12 +200,12 @@ export const EX = {
   },
   // Dec 19: what you actually do on day B.
   ezcurl: {
-    name: 'EZ-bar curl', fig: 'ezcurl', reps: [10, 15], alts: ['hammercurl', 'cablecurl'],
+    name: 'EZ-bar curl', fig: 'ezcurl', reps: [10, 15], gear: 'ezbar', alts: ['hammercurl', 'cablecurl'],
     cue: 'The zig-zag bar. Hands on the angled grips, palms up. Elbows pinned at your sides. Curl up, squeeze, lower slowly. No swinging.',
     why: 'Palms up works the biceps themselves, the part that shows. The dumbbell hammer curls on day C work the forearm side, so between them your whole upper arm gets hit.',
   },
   cablecurl: {
-    name: 'Cable curl', fig: 'ezcurl', reps: [10, 15], alts: ['ezcurl', 'hammercurl'],
+    name: 'Cable curl', fig: 'ezcurl', reps: [10, 15], gear: 'cable', alts: ['ezcurl', 'hammercurl'],
     cue: 'Straight bar or two handles on a low cable, palms up, elbows pinned at your sides. Curl up, squeeze, lower slowly. No swinging.',
     why: 'Palms up works the biceps themselves, the part that shows. Hammer curls on day C work the forearm side, so between them your whole upper arm gets hit.',
   },

@@ -6,7 +6,7 @@ import {
 import { planTotals, sessionTotals } from './calories.js';
 import { AudioCoach } from './audio.js';
 import { Workout } from './workout.js';
-import { EX, JUMP_NAME, BALANCE_OK } from './lift-data.js';
+import { EX, GEAR, JUMP_NAME, BALANCE_OK } from './lift-data.js';
 import * as Lift from './lift.js';
 import * as Bike from './bike.js';
 import * as Hr from './hr.js';
@@ -18,7 +18,7 @@ const { figure } = await import('./drawings.js').catch(() => ({ figure: () => ''
 
 // Shown in Settings, so you can tell which version your phone is running.
 // Keep in step with VERSION in sw.js.
-const APP_VERSION = '27 · Dec 29';
+const APP_VERSION = '28 · Dec 31';
 
 // ?fast=60 runs workouts 60× faster, for testing.
 const TIME_SCALE = Math.min(120, Math.max(1, Number(new URLSearchParams(location.search).get('fast')) || 1));
@@ -1990,7 +1990,7 @@ function setDefaults(ex) {
   const nx = ls.next[ex];
   const last = t.last?.[ls.ptr.r] || t.last?.at(-1);
   const w = EX[ex].kind === 'reps' ? null : nx?.w ?? t.w ?? null;
-  let reps = nx?.reps ?? (t.setup ? 10 : t.change === 'same' && last ? last.reps : EX[ex].reps[0]);
+  let reps = nx?.reps ?? (t.setup ? 10 : (t.change === 'same' || t.change === 'reps') && last ? last.reps : EX[ex].reps[0]);
   if (EX[ex].kind === 'carry') reps = 1;
   return { w, reps };
 }
@@ -2051,6 +2051,12 @@ function goTo(bi, restSec) {
   startRest(Math.min(restSec, 60));
 }
 
+// Under the weight box: 'lb', or how to load it ('42.5 + 5 lb').
+function loadLabel(ex, w) {
+  const p = Lift.loadParts(ex, w, units());
+  return p ? `${p.pin} + ${p.add} ${wUnit()}` : wUnit();
+}
+
 const stepperHTML = (k, label, v, unit) => `<div class="stp"><span>${label}</span>
   <div class="stp-row">
     <button class="stp-b" data-act="ls-step" data-k="${k}" data-d="-1" aria-label="Less">−</button>
@@ -2079,12 +2085,13 @@ const TIP_WHY = {
   same: 'Right where you want to be: same weight.',
   empty: 'Nothing left in the tank, so down a step to stay at 1–3 left.',
   low: 'You ran out below the range, so down a step.',
+  stay: 'Nothing left, but the next one down is too light. Same weight, stop a rep sooner.',
 };
 
 // After a set: what to try on this one, and why.
 function tipHTML(ex, tip, held) {
   const s = tip.from;
-  const why = tip.why === 'held' ? `Same weight: no increases while your ${held} ${held === 'shoulders' ? 'are' : 'is'} flagged.` : TIP_WHY[tip.why];
+  const why = tip.why === 'held' ? `Same weight: no increases while your ${held} ${held === 'shoulders' ? 'are' : 'is'} flagged.` : tip.why === 'reps' ? `Strong set. ${fmtW(ex, tip.nextW)} is a big jump, so add reps here first.` : TIP_WHY[tip.why];
   return `<small class="coach-why">Set ${s.r + 1}: ${esc(fmtSet(ex, s))}. ${esc(why)}</small>`;
 }
 
@@ -2101,6 +2108,7 @@ function coachHTML(ex, b, tgt, tipTgt) {
     down: 'You ran out below the range, so down a step.',
     held: `Held there for your ${held}.`,
     same: 'Same weight. Try for one more rep.',
+    reps: `Next up is ${fmtW(ex, t.nextW)}, a big jump. Get ${t.goal} reps on every set first.`,
   }[t.change] || '';
   // After the first set, only the matching set from last time, so Done stays on screen.
   const i = t.last ? Math.min(ls.ptr.r, t.last.length - 1) : 0;
@@ -2112,7 +2120,7 @@ function coachHTML(ex, b, tgt, tipTgt) {
       <p class="ex-target">${tipTgt}</p>${tipHTML(ex, ls.tips[ex], held)}</div>`
       : `<div class="coach-row now"><span class="coach-k">Today I’d do</span>
       <p class="ex-target">${tgt}</p>${why ? `<small class="coach-why">${esc(why)}</small>` : ''}</div>`}
-    ${today.length ? `<div class="coach-row"><span class="coach-k">Done so far</span><p class="coach-sets">${today.map(esc).join(', ')}</p></div>` : ''}
+    ${today.length && !tipTgt ? `<div class="coach-row"><span class="coach-k">Done so far</span><p class="coach-sets">${today.map(esc).join(', ')}</p></div>` : ''}
   </div>`;
 }
 
@@ -2121,7 +2129,7 @@ function liftHTML() {
   const ex = item.ex, e = EX[ex], t = ls.targets[ex] || {};
   ls.cur ||= setDefaults(ex);
   const [lo, hi] = e.reps;
-  const range = e.kind === 'carry' ? '30–40 m each hand' : `${lo}–${hi} reps${e.perSide ? ' each side' : ''}${e.tempo ? `, ${e.tempo}` : ''}`;
+  const range = e.kind === 'carry' ? '30–40 m each hand' : `${lo}–${t.goal || hi} reps${e.perSide ? ' each side' : ''}${e.tempo ? `, ${e.tempo}` : ''}`;
   const extraTrip = e.kind === 'carry' && ls.weak ? ` + 1 extra trip with the weight in your ${ls.weak === 'left' ? 'right' : 'left'} hand` : '';
   let tgt;
   if (t.setup && e.kind === 'carry') tgt = `<b>Setup:</b> pick a dumbbell you can carry 30–40 m standing tall, without leaning. ${b.sets} trips each hand${extraTrip}.`;
@@ -2147,7 +2155,7 @@ function liftHTML() {
       ${coachHTML(ex, b, tgt, tipTgt)}
       ${note ? `<p class="ex-note"><b>Your notes:</b> ${esc(note)}</p>` : ''}
       <div class="ex-in">
-        ${e.kind !== 'reps' ? stepperHTML('w', isLevel(ex) ? 'Bar notch' : e.dir === -1 ? 'Assist' : 'Weight', ls.cur.w, isLevel(ex) ? 'lower = harder' : wUnit()) : ''}
+        ${e.kind !== 'reps' ? stepperHTML('w', isLevel(ex) ? 'Bar notch' : e.dir === -1 ? 'Assist' : 'Weight', ls.cur.w, isLevel(ex) ? 'lower = harder' : loadLabel(ex, ls.cur.w)) : ''}
         ${e.kind !== 'carry' ? stepperHTML('r', e.perSide ? 'Reps each side' : 'Reps', ls.cur.reps, '') : ''}
       </div>
       ${e.kind !== 'carry' ? `<div class="ex-rir"><span>RIR · reps left in the tank</span>
@@ -2162,7 +2170,7 @@ function liftHTML() {
       <div class="ex-how">
         <h2>How to do it</h2>
         <div class="ex-fig">${figure(e.fig)}</div>
-        <p class="ex-cue">${esc(e.cue)} ${effort}</p>
+        <p class="ex-cue">${esc(e.cue)} ${effort}${GEAR[e.gear]?.note && units() === 'imperial' ? ` ${GEAR[e.gear].note}` : ''}</p>
         <p class="why"><b>Why it’s good for you:</b> ${esc(e.why)}</p>
       </div>
     </div>
@@ -2214,7 +2222,7 @@ function restLeft() { return (restT.end - Date.now()) * TIME_SCALE; }
 function restUseHTML(ex, b) {
   const e = EX[ex], t = ls.targets[ex] || {};
   const [lo, hi] = e.reps;
-  const range = e.kind === 'carry' ? `${b.sets} trips each hand` : `${lo}–${hi} reps${e.perSide ? ' each side' : ''}${e.tempo ? `, ${e.tempo}` : ''}`;
+  const range = e.kind === 'carry' ? `${b.sets} trips each hand` : `${lo}–${t.goal || hi} reps${e.perSide ? ' each side' : ''}${e.tempo ? `, ${e.tempo}` : ''}`;
   if (e.kind === 'reps') return `<div class="rest-use"><span class="eyebrow">Do</span><b>${range}</b></div>`;
   const w = setDefaults(ex).w;
   if (w === null || w === undefined) {
@@ -2224,8 +2232,9 @@ function restUseHTML(ex, b) {
   const arrow = doneOf(ex)
     ? { left4: up, top: up, empty: dn, low: dn }[ls.tips?.[ex]?.why] || ''
     : { up, best: up, down: dn }[t.change] || '';
+  const parts = Lift.loadParts(ex, w, units());
   const wt = w === 0 && !isLevel(ex) && e.dir !== -1 ? 'Bodyweight' : `${fmtW(ex, w)}${e.dir === -1 && !isLevel(ex) ? ' of help' : ''}`;
-  return `<div class="rest-use"><span class="eyebrow">Use</span><b>${wt}${arrow}</b><small>× ${range}</small></div>`;
+  return `<div class="rest-use"><span class="eyebrow">Use</span><b>${wt}${arrow}</b><small>× ${range}${parts ? ` · pin at ${parts.pin}, add the ${parts.add}` : ''}</small></div>`;
 }
 
 // Dec 19: a balance hold in the rests before upper-body sets, for your
@@ -3380,8 +3389,10 @@ const actions = {
     const d = Number(el.dataset.d);
     if (el.dataset.k === 'w') {
       const inc = Lift.incOf(ex, units());
-      ls.cur.w = Math.max(0, Math.round(((ls.cur.w ?? 0) + d * inc) * 100) / 100);
+      ls.cur.w = Lift.loadsOf(ex, units()) ? Lift.stepLoad(ex, ls.cur.w ?? 0, d, units())
+        : Math.max(0, Math.round(((ls.cur.w ?? 0) + d * inc) * 100) / 100);
       $('#ls_w').value = ls.cur.w;
+      if (!isLevel(ex)) $('#ls_w').closest('.stp').querySelector('em').textContent = loadLabel(ex, ls.cur.w);
     } else {
       ls.cur.reps = Math.max(0, (ls.cur.reps ?? 0) + d);
       $('#ls_r').value = ls.cur.reps;
@@ -3660,6 +3671,10 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.id === 'ls_w' && ls?.phase === 'lift') {
+    const ex = curItem().item.ex;
+    if (!isLevel(ex)) e.target.closest('.stp').querySelector('em').textContent = loadLabel(ex, parseFloat(e.target.value));
+  }
   const el = e.target;
   if (el.type === 'range' && el.dataset.bind) return commitBind(el, false);
   if (el.id === 'footCount') {

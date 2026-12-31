@@ -136,5 +136,32 @@ eq('not two days running', [cm('C', {}, false, [cs(1, 40)]), cm('C', {}, false, 
 eq('farmer’s walks never touch the StairMaster plan', (() => { const x = fresh(); x.bike.machine = 'stairs'; x.sessions = [cs(4, 40), cs(2, 40)]; return B.bikeProgression(x, now).stage; })(), 1);
 eq('calories: 6 rounds and 10 rounds, 200 lb', [B.carryKcal({ ready: 30, carry: 180, rest: 150 }, 40, 200, 'imperial'), B.carryKcal({ ready: 30, carry: 300, rest: 270 }, 50, 200, 'imperial')], [45, 78]);
 
+// ---- the gym's real weights (Dec 31) ----
+{
+  const lb = 'imperial', ok = { backColor: 'green', shoulders: 'fine' };
+  const did = (ex, sets) => { const t = fresh(); t.profile.units = lb; t.lifts = [{ at: iso(now - 3 * DAY), day: 'B', back: 0, prelim: 'green', morning: 'same', shoulders: 'fine', sets: sets.map(([w, reps, rir]) => ({ ex, w, reps, rir })) }]; return t; };
+  const tg = (ex, sets, st = ok) => { const r = L.target(did(ex, sets), ex, st); return [r.w, r.change, ...(r.goal ? [r.goal] : [])]; };
+  const nx = (ex, w, reps, rir) => { const r = L.nextSet(ex, { w, reps, rir }, ok, lb); return [r.w, r.why]; };
+  const walk = (ex, w, n) => [...Array(n)].map(() => (w = L.stepLoad(ex, w, 1, lb)));
+  eq('EZ bar goes 20, 30, 40, 50, 60', walk('ezcurl', 10, 5), [20, 30, 40, 50, 60]);
+  eq('leg press: 20s, plus 5 on each', walk('legpress', 160, 4), [165, 180, 185, 200]);
+  eq('cable: 7.5 steps, plus 5 on each', walk('pushdown', 35, 6), [40, 42.5, 47.5, 50, 55, 57.5]);
+  eq('cable steps down the same way', [L.stepLoad('facepull', 50, -1, lb), L.stepLoad('facepull', 47.5, -1, lb)], [47.5, 42.5]);
+  eq('how to load it', [L.loadParts('pushdown', 47.5, lb), L.loadParts('pushdown', 50, lb), L.loadParts('legpress', 165, lb), L.loadParts('ezcurl', 50, lb)], [{ pin: 42.5, add: 5 }, null, { pin: 160, add: 5 }, null]);
+  eq('old in-between weights land on real ones', [L.nearLoad('facepull', 45, lb), L.nearLoad('legpress', 170, lb), L.nearLoad('legpress', 150, lb)], [42.5, 165, 145]);
+  eq('EZ bar: more reps before the 10 lb jump', tg('ezcurl', [[50, 15, 1], [50, 15, 1]]), [50, 'reps', 16]);
+  eq('EZ bar: then the jump', tg('ezcurl', [[50, 16, 1], [50, 16, 1]]), [60, 'up']);
+  eq('EZ bar: one tired last set is not a 10 lb drop', tg('ezcurl', [[50, 12, 1], [50, 7, 0]]), [50, 'same']);
+  eq('EZ bar: short from the first set drops', tg('ezcurl', [[50, 8, 0], [50, 6, 0]]), [40, 'down']);
+  eq('EZ bar mid-workout: stays put when empty, waits for the jump', [nx('ezcurl', 50, 11, 0), nx('ezcurl', 50, 15, 2), nx('ezcurl', 50, 14, 4)], [[50, 'stay'], [60, 'top'], [60, 'left4']]);
+  eq('leg press up from 165 is 180', tg('legpress', [[165, 15, 1], [165, 15, 1], [165, 15, 1]]), [180, 'up']);
+  eq('finished on the heavier one with a rep to spare: use it for every set', [tg('pushdown', [[35, 15, 2], [40, 12, 1]]), tg('facepull', [[42.5, 15, 2], [50, 12, 1]])], [[40, 'mixed'], [50, 'mixed']]);
+  eq('ran out on the heavier one: still a weight that holds', tg('pushdown', [[35, 15, 2], [40, 10, 0]]), [35, 'mixed']);
+  eq('sore back holds the leg press', tg('legpress', [[180, 15, 1], [180, 15, 1]], { backColor: 'amber', shoulders: 'fine' }), [180, 'held']);
+  eq('other machines still go up by 5', [tg('legcurl', [[115, 15, 1], [115, 15, 1]]), L.stepLoad('pulldown', 130, 1, lb), L.stepLoad('latraise', 12.5, 1, lb)], [[120, 'up'], 135, 15]);
+  eq('kilos keep plain steps', [L.loadsOf('ezcurl', 'metric'), L.stepLoad('ezcurl', 20, 1, 'metric')], [null, 22.5]);
+  eq('every suggestion exists', Object.keys(LD.EX).filter(id => L.loadsOf(id, lb)).every(id => { for (let w = 20; w <= 110; w += 2.5) for (const reps of [6, 10, 13, 16]) for (const rir of [0, 1, 2, 4]) { const all = L.loadsOf(id, lb); if (!all.includes(L.target(did(id, [[w, reps, rir], [w, reps, rir]]), id, ok).w)) return false; } return true; }), true);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

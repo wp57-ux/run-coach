@@ -1,6 +1,6 @@
 // Rules for the strength side: which day is next, what weight to use,
 // back and shoulder traffic lights, and the primer and stretch routines.
-import { EX, DAYS, PHASE2, PRIMER, STRETCH } from './lift-data.js';
+import { EX, DAYS, GEAR, PHASE2, PRIMER, STRETCH } from './lift-data.js';
 import { DAY, daysBetween } from './plan.js';
 import { kgOf } from './calories.js';
 
@@ -157,6 +157,40 @@ export function liftMinutes(plan, { optional = false } = {}) {
 export const incOf = (ex, units) => (EX[ex].kind === 'level' ? 1 : units === 'imperial' ? EX[ex].incLb ?? 5 : 2.5);
 const roundTo = (v, inc) => Math.max(0, Math.round(v / inc) * inc);
 
+// Every weight you can load for this exercise, or null when plain steps will do.
+const LOADS = {};
+export function loadsOf(ex, units) {
+  const key = EX[ex].gear, g = units === 'imperial' ? GEAR[key] : null;
+  if (!g?.step) return null;
+  if (!LOADS[key]) {
+    const pins = [];
+    for (let w = g.from; w <= g.to; w += g.step) pins.push(w);
+    LOADS[key] = [...new Set(g.add ? pins.flatMap(w => [w, w + g.add]) : pins)].sort((a, b) => a - b);
+  }
+  return LOADS[key];
+}
+
+// The next weight up (d = 1) or down (d = -1) that exists.
+export function stepLoad(ex, w, d, units) {
+  const all = loadsOf(ex, units);
+  if (!all) return roundTo(w + incOf(ex, units) * d, incOf(ex, units));
+  return (d > 0 ? all.find(x => x > w) : all.findLast(x => x < w)) ?? w;
+}
+
+// The closest weight that exists (the lighter one on a tie).
+export function nearLoad(ex, v, units) {
+  const all = loadsOf(ex, units);
+  return all ? all.reduce((a, x) => (Math.abs(x - v) < Math.abs(a - v) ? x : a)) : roundTo(v, incOf(ex, units));
+}
+
+// 47.5 on the cable = pin at 42.5 plus the 5 lb add-on. Null when the pin alone does it.
+export function loadParts(ex, w, units) {
+  const g = units === 'imperial' ? GEAR[EX[ex].gear] : null;
+  if (!g?.step || !g.add || !Number.isFinite(w)) return null;
+  const onPin = v => v >= g.from && v <= g.to && Number.isInteger((v - g.from) / g.step);
+  return !onPin(w) && onPin(w - g.add) ? { pin: w - g.add, add: g.add } : null;
+}
+
 export function history(state, ex) {
   return [...state.lifts].sort(byTime)
     .map(s => ({ at: s.at, color: liftFinal(s), sets: (s.sets || []).filter(x => x.ex === ex) }))
@@ -170,11 +204,11 @@ export const e1rm = s => s.w * (1 + s.reps / 30);
 // old supersets), the last weight undersells you. Restart from the best set,
 // at a weight you could lift for the top of the range with about 3 reps left.
 const DROP_OFF = 0.85;
-function fromBest(sets, hi, inc) {
+function fromBest(sets, hi, near) {
   const best = sets.reduce((a, s) => (e1rm(s) > e1rm(a) ? s : a));
   const last = sets.at(-1);
   if (!(e1rm(last) < e1rm(best) * DROP_OFF)) return null;
-  const w = roundTo(e1rm(best) / (1 + (hi + 3) / 30), inc);
+  const w = near(e1rm(best) / (1 + (hi + 3) / 30));
   return w > last.w ? Math.min(w, best.w) : null;
 }
 
@@ -183,18 +217,29 @@ function fromBest(sets, hi, inc) {
 const e1rmLeft = s => s.w * (1 + (s.reps + s.rir) / 30);
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 
+// Some jumps are big (the EZ bars go up by 10 lb). Before a jump, every set
+// should show you'd get within 2 reps of the range at the new weight, with 1
+// left. Until then, add reps at the weight you have.
+const needAt = (W, lo) => W * (1 + (lo - 1) / 30);
+const readyFor = (sets, W, lo) => sets.every(s => e1rmLeft(s) >= needAt(W, lo));
+const repGoal = (w, W, lo) => Math.ceil(30 * (needAt(W, lo) / w - 1) - 1);
+// A drop this big (50 to 40 lb) is too much for one tired set.
+const BIG_DROP = 0.15;
+
 export function target(state, ex, st) {
   const e = EX[ex];
   const [lo, hi] = e.reps;
   const h = history(state, ex);
   if (!h.length) return { setup: e.kind !== 'reps', w: null, reps: hi, last: null, change: 'new' };
   const last = h.at(-1).sets;
-  const w = last.at(-1).w;
-  const base = { setup: false, last, lastAt: h.at(-1).at, reps: hi, w, change: 'same' };
+  const w = last.at(-1).w, units = state.profile.units;
+  const listed = !!loadsOf(ex, units);
+  const near = v => nearLoad(ex, v, units);
+  const base = { setup: false, last, lastAt: h.at(-1).at, reps: hi, w: listed ? near(w) : w, change: 'same' };
   if (e.kind === 'reps') return base;
   if (e.kind === 'carry') return base;
-  const inc = incOf(ex, state.profile.units);
   const dir = e.dir || 1;
+  const up = stepLoad(ex, w, dir, units), down = stepLoad(ex, w, -dir, units);
   const allTop = last.every(s => s.reps >= hi);
   const anyLow = last.some(s => s.reps < lo);
   // Green: anything can go up. Amber: everything except lifts that load your back.
@@ -206,34 +251,40 @@ export function target(state, ex, st) {
     // You moved the weight around: pick one that should hold for every set,
     // mid-range with about 2 reps left, and no heavier than you've just lifted.
     if (e.kind !== 'level' && dir === 1 && new Set(weights).size > 1) {
-      const pick = Math.min(roundTo(mean(last.map(e1rmLeft)) / (1 + (Math.ceil((lo + hi) / 2) + 2) / 30), inc), Math.max(...weights));
+      // If you finished on the heaviest one, in range with a rep to spare, it's yours for every set.
+      const top = Math.max(...weights);
+      const owned = w === top && last.every(s => s.w < top || (s.reps >= lo && s.rir >= 1));
+      const pick = near(owned ? top : Math.min(mean(last.map(e1rmLeft)) / (1 + (Math.ceil((lo + hi) / 2) + 2) / 30), top));
       return canAdd || pick <= w ? { ...base, w: pick, change: 'mixed' } : { ...base, change: 'held' };
     }
     const fewestLeft = Math.min(...last.map(s => s.rir));
     const tooEasy = last.every(s => s.rir >= 4);
     if ((allTop && fewestLeft >= 1) || tooEasy) {
-      return canAdd ? { ...base, w: roundTo(w + inc * dir, inc), change: 'up', easy: tooEasy } : { ...base, change: 'held' };
+      if (!canAdd) return { ...base, change: 'held' };
+      if (listed && !readyFor(last, up, lo)) return { ...base, change: 'reps', goal: repGoal(w, up, lo), nextW: up };
+      return { ...base, w: up, change: 'up', easy: tooEasy };
     }
-    return anyLow && fewestLeft === 0 ? { ...base, w: roundTo(w - inc * dir, inc), change: 'down' } : base;
+    // One tired set isn't a reason for a big drop: only if the first set fell short too.
+    if (listed && (w - down) / w > BIG_DROP && last[0].reps >= lo) return base;
+    return anyLow && fewestLeft === 0 ? { ...base, w: down, change: 'down' } : base;
   }
   // Plain weight stacks and dumbbells only: not bar notches or assisted machines.
-  const best = e.kind !== 'level' && dir === 1 && backOk && shoulderOk ? fromBest(last, hi, inc) : null;
+  const best = e.kind !== 'level' && dir === 1 && backOk && shoulderOk ? fromBest(last, hi, near) : null;
   if (best) return { ...base, w: best, reps: hi, change: 'best' };
-  if (allTop && backOk && shoulderOk) return { ...base, w: roundTo(w + inc * dir, inc), change: 'up' };
+  if (allTop && backOk && shoulderOk) return { ...base, w: up, change: 'up' };
   if (allTop) return { ...base, change: 'held' };
-  if (anyLow) return { ...base, w: roundTo(w - inc * dir, inc), change: 'down' };
+  if (anyLow) return { ...base, w: down, change: 'down' };
   return base;
 }
 
 // Setup sessions: adjust the next set from "how many more could you have done".
 export function setupNext(ex, w, rir, units) {
   const e = EX[ex];
-  const inc = incOf(ex, units);
   const harder = e.dir || 1;
   const step = d => {
     if (e.kind === 'level') return Math.max(0, w + d);
-    const pct = roundTo(w * (1 + 0.1 * d), inc);
-    const one = roundTo(w + inc * d, inc);
+    const pct = nearLoad(ex, w * (1 + 0.1 * d), units);
+    const one = stepLoad(ex, w, d, units);
     return d > 0 ? Math.max(pct, one) : Math.min(pct, one);
   };
   if (rir >= 4) return step(harder);
@@ -248,13 +299,16 @@ export function nextSet(ex, set, st, units) {
   const e = EX[ex];
   if (e.kind === 'carry' || e.kind === 'reps' || set.rir == null || set.w == null) return null;
   const [lo, hi] = e.reps;
-  const inc = incOf(ex, units), dir = e.dir || 1;
-  const step = d => (e.kind === 'level' ? Math.max(0, set.w + d * dir) : roundTo(set.w + inc * d * dir, inc));
+  const dir = e.dir || 1, listed = !!loadsOf(ex, units);
+  const step = d => (e.kind === 'level' ? Math.max(0, set.w + d * dir) : stepLoad(ex, set.w, d * dir, units));
   const backOk = st.backColor === 'green' || (st.backColor === 'amber' && e.back !== 'load');
   const shoulderOk = !e.press || st.shoulders === 'fine';
   if (set.rir >= 4 || (set.reps >= hi && set.rir >= 2)) {
-    return backOk && shoulderOk ? { w: step(1), why: set.rir >= 4 ? 'left4' : 'top' } : { w: set.w, why: 'held' };
+    if (!backOk || !shoulderOk) return { w: set.w, why: 'held' };
+    if (listed && !readyFor([set], step(1), lo)) return { w: set.w, why: 'reps', nextW: step(1) };
+    return { w: step(1), why: set.rir >= 4 ? 'left4' : 'top' };
   }
+  if (listed && set.rir === 0 && set.reps >= lo && (set.w - step(-1)) / set.w > BIG_DROP) return { w: set.w, why: 'stay' };
   if (set.rir === 0) return { w: step(-1), why: set.reps < lo ? 'low' : 'empty' };
   return { w: set.w, why: 'same' };
 }
